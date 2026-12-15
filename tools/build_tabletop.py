@@ -300,55 +300,38 @@ def building(p, hotel):
         p.line([(27, 29), (42, 29)], "white", 5)
 
 
-def die(p, n):
-    p.oval(53, 84, 43, 10, (0, 0, 0, 82))
-    p.poly([(9, 22), (31, 8), (70, 8), (92, 22), (92, 76), (71, 92), (12, 92)], "#875839")
-    p.poly([(9, 22), (29, 8), (87, 8), (69, 22)], "#fffce4")
-    p.poly([(69, 22), (91, 10), (91, 76), (69, 92)], "#c78c53")
-    p.d.rounded_rectangle([p.xy(7, 20), p.xy(73, 91)], 10 * p.k, "#fff4d9", LIGHT, 2 * p.k)
-    p.line([(11, 25), (68, 25)], "white", 3)
-    for x, y in [(27, 15), (52, 15), (77, 15)][: 1 if n not in (1, 6) else 3]:
-        p.oval(x, y, 5, 2.4, "#926b55")
-    for x, y in [(82, 32), (82, 55), (82, 72)][: 2 if n not in (2, 5) else 3]:
-        p.oval(x, y, 3.6, 5, "#594438")
-    dots = [(40, 55)] if n % 2 else []
-    if n > 1:
-        dots.extend([(22, 36), (58, 74)])
-    if n >= 4:
-        dots.extend([(58, 36), (22, 74)])
-    if n == 6:
-        dots.extend([(22, 55), (58, 55)])
-    for x, y in dots:
-        p.oval(x, y + 1, 6.6, 6.6, "white")
-        p.oval(x, y, 6.1, 6.1, "#af2a28" if n == 1 else "#1a293b")
-
-
-def rolling_die(result, frame):
-    """Project all visible faces, braking into the orientation for this result."""
+def rolling_die(result, frame, size=ROLL_SIZE):
+    """Tumble in board space, with the rolled number on the upward (+Z) face."""
     cell = Image.new("RGBA", (500, 500))
     p = Pen(cell, 5)
     t = frame / (ROLL_FRAMES - 1)
     remaining = (1 - t) ** 1.35
     angle = math.tau * remaining
-    # At rest +Z is toward the player. Change the orientation by turning
-    # the same numbered cube, keeping opposite sides and handedness intact.
+    # Positive X, Y and Z faces of the same cube in six orientations.
     sides = ((2, 3, 1), (3, 1, 2), (1, 2, 3), (6, 2, 4), (4, 1, 5), (5, 3, 6))[result - 1]
-    rx = -0.32 + angle * 1.14
-    ry = -0.37 + angle * (1.42 if result % 2 else -1.42)
+    rx = angle * 1.14
+    ry = angle * (1.42 if result % 2 else -1.42)
     rz = 0.43 * math.sin(angle * 1.55) * remaining + 0.08 * math.sin(6 * math.pi * t) * (1 - t)
     c, s = math.cos(rx), math.sin(rx)
     a, b = math.cos(ry), math.sin(ry)
     d, e = math.cos(rz), math.sin(rz)
 
-    def rotate(x, y, z):
+    # View.project foreshortens the board's depth by ASPECT. Use the
+    # complementary tilt for height so vertical edges stand straight up.
+    diagonal = math.sqrt(0.5)
+    vertical = math.sqrt(1 - ASPECT**2)
+
+    def project(x, y, z):
         y, z = c * y - s * z, s * y + c * z
         x, z = a * x + b * z, a * z - b * x
-        return d * x - e * y, e * x + d * y, z
+        x, y = d * x - e * y, e * x + d * y
+        depth = (x + y) * diagonal
+        return (x - y) * diagonal, ASPECT * depth - vertical * z, vertical * depth + ASPECT * z
 
     def face(axis, sign):
         def point(u, v):
             coords = [sign, u, v]
-            return rotate(*(coords[-axis:] + coords[:-axis]))
+            return project(*(coords[-axis:] + coords[:-axis]))
 
         nx, ny, nz = point(0, 0)
         if nz <= 0:
@@ -358,7 +341,7 @@ def rolling_die(result, frame):
             x, y, _ = point(u, v)
             return 50 + 27 * x, 50 + 27 * y
 
-        light = max(0.0, min(1.0, 0.34 + 0.68 * nz - 0.46 * nx - 0.48 * ny))
+        light = max(0.0, min(1.0, 0.36 + 0.66 * nz - 0.26 * nx - 0.46 * ny))
         color = blend("#a56337", "#fff5db", light)
         corners = [xy(-1, -1), xy(-1, 1), xy(1, 1), xy(1, -1)]
         p.poly(corners, color)
@@ -383,11 +366,15 @@ def rolling_die(result, frame):
             dots.extend([(-0.55, 0.55), (0.55, -0.55)])
         if n == 6:
             dots.extend([(-0.55, 0), (0.55, 0)])
+        # Keep the top result legible even in the small overview sprites.
+        upward = max(0.0, ASPECT * nz - vertical * ny)
+        ink = blend("#86502e", "#b02824" if n == 1 else "#162538", upward)
+        radius = 0.145 + 0.049 * upward
         for x, y in dots:
-            for radius, fill in ((0.19, LIGHT), (0.166, "#b02824" if n == 1 else "#162538")):
+            for r, fill in ((radius + 0.02, LIGHT), (radius, ink)):
                 p.poly(
                     [
-                        xy(x + radius * math.cos(j * math.pi / 12), y + radius * math.sin(j * math.pi / 12))
+                        xy(x + r * math.cos(j * math.pi / 12), y + r * math.sin(j * math.pi / 12))
                         for j in range(24)
                     ],
                     fill,
@@ -396,7 +383,7 @@ def rolling_die(result, frame):
     for axis in range(3):
         for sign in (-1, 1):
             face(axis, sign)
-    return cell.resize((ROLL_SIZE, ROLL_SIZE), Image.Resampling.LANCZOS)
+    return cell.resize((size, size), Image.Resampling.LANCZOS)
 
 
 def motion_sheets():
@@ -436,7 +423,7 @@ def sheet():
         if i < 6:
             figurine(p, i)
         elif i < 12:
-            die(p, i - 5)
+            cell = rolling_die(i - 5, ROLL_FRAMES - 1, size=400)
         else:
             building(p, i == 13)
         cells.append(cell)

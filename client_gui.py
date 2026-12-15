@@ -39,7 +39,7 @@ from tkinter import messagebox, ttk
 import gui_art as art
 import menu
 import motion
-from board_view import WIDTHS
+from board_view import ASPECT, WIDTHS
 from common import (
     DEFAULT_PORT,
     DISCOVERY_PORT,
@@ -2271,12 +2271,12 @@ class GameWindow:
                 img = self.atlas.rolling(value, pose.frame, large)
                 d = img.width()
                 x, y = m + d * pose.x, m + d * (pose.y + 0.19)
-                r = d * (0.31 - 0.15 * pose.height)
-                cv.create_oval(
-                    x - r,
-                    y + 0.28 * d,
-                    x + r,
-                    y + 0.39 * d,
+                # The shadow sits on the same diamond plane as the bottom of the die.
+                rx = d * (0.39 - 0.18 * pose.height)
+                ry = rx * ASPECT
+                sx, sy = x + d * 0.02, y + d * 0.215
+                cv.create_polygon(
+                    sx, sy - ry, sx + rx, sy, sx, sy + ry, sx - rx, sy,
                     outline="",
                     fill=mix("#061a21", "#134145", pose.height),
                     tags="dice",
