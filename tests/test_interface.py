@@ -1,0 +1,104 @@
+"""Client-side decision and layout checks. No active network connection required."""
+import io
+import unittest
+import wave
+from array import array
+from unittest.mock import Mock
+
+import client_gui as gui
+from common import load_game_data
+
+
+class InterfaceTest(unittest.TestCase):
+    def setUp(self):
+        self.win = gui.GameWindow.__new__(gui.GameWindow)
+        self.win.board = load_game_data()
+        self.win.my_id = 1
+        self.win.spectator = False
+        self.state = self.win.state = {
+            "current": 1, "state": "playing", "phase": "act",
+            "players": [{"id": 1, "cash": 500, "bankrupt": False}],
+            "tiles": {"1": {"owner": 1}, "3": {"owner": 1}},
+            "bank": {"houses": 32, "hotels": 12},
+        }
+
+    def test_build_and_sell_are_even(self):
+        self.assertTrue(self.win.tile_actions(1)["BUILD"])
+        self.state["tiles"]["1"]["houses"] = 1
+        self.assertFalse(self.win.tile_actions(1)["BUILD"])
+        self.assertTrue(self.win.tile_actions(3)["BUILD"])
+        self.assertFalse(self.win.tile_actions(3)["MORTGAGE"])
+        self.state["tiles"]["3"]["houses"] = 2
+        self.assertFalse(self.win.tile_actions(1)["SELL_HOUSE"])
+
+    def test_bank_balance_and_group_limit_construction(self):
+        self.state["bank"]["houses"] = 0
+        self.assertFalse(self.win.tile_actions(1)["BUILD"])
+        self.state["bank"]["houses"] = 4
+        self.state["tiles"]["3"]["mortgaged"] = True
+        self.assertFalse(self.win.tile_actions(1)["BUILD"])
+        self.state["players"][0]["cash"] = 32
+        self.assertFalse(self.win.tile_actions(3)["UNMORTGAGE"])
+        self.state["players"][0]["cash"] = 33
+        self.assertTrue(self.win.tile_actions(3)["UNMORTGAGE"])
+        del self.state["tiles"]["3"]
+        self.assertFalse(self.win.tile_actions(1)["BUILD"])
+
+    def test_amounts_and_bad_pastes(self):
+        self.assertEqual(gui.parse_amount("৳১,৩৬০"), 1360)
+        for bad in ("²", "1"*5000, "-20", "3.2", ""):
+            self.assertIsNone(gui.parse_amount(bad))
+
+    def test_pieces_fit_each_square_and_expand_when_alone(self):
+        for width in (470, 664, 964, 1060):
+            gui.set_board_scale(width)
+            self.assertGreater(gui.token_radius(1), gui.token_radius(6))
+            for tile in range(40):
+                left, top, right, bottom = gui.inner_rect(tile)
+                for count in range(1, 7):
+                    radius = gui.token_radius(count)
+                    centers = gui.token_centers(tile, count)
+                    for i, (x, y) in enumerate(centers):
+                        self.assertTrue(left+radius <= x <= right-radius)
+                        self.assertTrue(top+radius <= y <= bottom-radius)
+                        for xx, yy in centers[:i]:
+                            self.assertGreaterEqual((x-xx)**2+(y-yy)**2, (2*radius)**2)
+
+    def test_guide_uses_room_rules(self):
+        text = str(gui.guide_pages({"auction_enabled": False, "trade_enabled": False,
+                                   "starting_cash": 1200, "jail_bail": 65}, 8))
+        for expected in (gui.taka(1200), gui.taka(65), "৮ রাউন্ড", "ব্যাংকের কাছেই"):
+            self.assertIn(expected, text)
+        self.assertNotIn("লেনদেন", text)
+        self.assertIn("দেউলিয়া", str(gui.guide_pages({}, 0)))
+
+    def test_audio_clips_are_valid_wave_files(self):
+        for notes in gui.Sound.TUNES.values():
+            with wave.open(io.BytesIO(gui.Sound._clip(notes)), "rb") as f:
+                self.assertEqual((f.getnchannels(), f.getsampwidth()), (1, 2))
+                self.assertLess(f.getnframes() / f.getframerate(), .5)
+                pcm = array("h", f.readframes(f.getnframes()))
+                self.assertEqual((pcm[0], pcm[-1]), (0, 0))
+                self.assertTrue(0 < max(map(abs, pcm)) < 5000)
+
+    def test_muting_clears_waiting_effects_and_rapid_events_do_not_stack(self):
+        sound = gui.Sound()
+        sound.available = sound.started = True  # Hold the queue without an audio device.
+        sound.play("dice")
+        sound.play("money")
+        self.assertEqual(sound.q.get_nowait(), "money")
+        sound.play("money")
+        self.assertTrue(sound.q.empty())
+        sound.play("turn")
+        sound.set_enabled(False)
+        sound.play("won")
+        self.assertTrue(sound.q.empty())
+        sound.set_enabled(True)
+        sound.play("won")
+        self.assertEqual(sound.q.get_nowait(), "won")
+
+    def test_auction_has_one_cue_and_other_players_purchases_stay_quiet(self):
+        for attr in ("sfx", "add_event", "_start_animation", "toast"):
+            setattr(self.win, attr, Mock())
+        self.win.on_events([{"kind": "buy", "pid": 2}, {"kind": "auction_start"}])
+        self.win.sfx.assert_called_once_with("notify")

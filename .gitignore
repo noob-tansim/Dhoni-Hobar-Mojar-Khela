@@ -1,0 +1,36 @@
+# Python and local tooling
+__pycache__/
+*.py[cod]
+.venv/
+venv*/
+.env
+.env.*
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+*.prof
+prof.out
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Game state and private traffic
+logs/
+*.log
+sessions/
+saves/
+*.pcap
+*.pcapng
+!tools/wireshark/sample.pcap
+
+# Generated packages and local planning notes
+/build/
+/dist/
+*.spec
+/*.zip
+/.agents/
+/PLAN.md
+/WORKLOG.md
+/shots/

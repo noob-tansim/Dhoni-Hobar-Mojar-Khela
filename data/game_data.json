@@ -1,0 +1,1149 @@
+{
+  "meta": {
+    "title_bn": "ধনী হবার মজার খেলা",
+    "title_en": "Dhoni Hobar Mojar Khela (Bangla Monopoly)",
+    "data_version": 2,
+    "currency_symbol": "৳",
+    "note": "Board names, colour groups and prices follow the Bangladeshi edition (Sylhet -> Mymensingh -> Chattogram -> Dhaka). Square order, rents, house costs and card effects follow the standard Monopoly economy. Verify against a physical board and edit this file; tools/make_spreadsheet.py regenerates the spreadsheet from it.",
+    "landmark_note": "landmark_basis: landmark = the place is known for it; nearby = a landmark close by; name = what the place name means; region = a well-known symbol of that region; game = flavour text. Students should confirm local details.",
+    "fonts": {
+      "display": "Hind Siliguri Bold for board and titles, Tiro Bangla for printed deeds and cards",
+      "ui": "Hind Siliguri for interface text, numbers and money",
+      "fallback": [
+        "Nirmala UI",
+        "Kalpurush",
+        "Siyam Rupali",
+        "TkDefaultFont"
+      ]
+    }
+  },
+  "rules": {
+    "starting_cash": 1500,
+    "go_salary": 200,
+    "jail_index": 10,
+    "jail_bail": 50,
+    "max_jail_turns": 3,
+    "max_doubles_before_jail": 3,
+    "mortgage_ratio": 0.5,
+    "unmortgage_interest": 0.1,
+    "house_sell_ratio": 0.5,
+    "houses_per_hotel": 4,
+    "double_rent_on_full_group": true,
+    "rail_rent": [
+      25,
+      50,
+      100,
+      200
+    ],
+    "utility_multiplier": [
+      4,
+      10
+    ],
+    "min_players": 2,
+    "max_players": 6,
+    "auction_enabled": true,
+    "auction_seconds": 15,
+    "auction_extend_seconds": 6,
+    "auction_min_increment": 10,
+    "trade_enabled": true,
+    "house_supply": 32,
+    "hotel_supply": 12
+  },
+  "groups": {
+    "brown": {
+      "bn": "বাদামী",
+      "en": "Brown",
+      "region_bn": "সিলেট",
+      "color": "#8B5A2B",
+      "house_cost": 50
+    },
+    "sky": {
+      "bn": "আকাশী",
+      "en": "Sky blue",
+      "region_bn": "সিলেট",
+      "color": "#7EC8E3",
+      "house_cost": 50
+    },
+    "pink": {
+      "bn": "গোলাপি",
+      "en": "Pink",
+      "region_bn": "ময়মনসিংহ ও ব্রাহ্মণবাড়িয়া",
+      "color": "#E754A0",
+      "house_cost": 100
+    },
+    "orange": {
+      "bn": "কমলা",
+      "en": "Orange",
+      "region_bn": "ময়মনসিংহ",
+      "color": "#F7931E",
+      "house_cost": 100
+    },
+    "red": {
+      "bn": "লাল",
+      "en": "Red",
+      "region_bn": "চট্টগ্রাম",
+      "color": "#E53935",
+      "house_cost": 150
+    },
+    "yellow": {
+      "bn": "হলুদ",
+      "en": "Yellow",
+      "region_bn": "চট্টগ্রাম",
+      "color": "#F9D71C",
+      "house_cost": 150
+    },
+    "green": {
+      "bn": "সবুজ",
+      "en": "Green",
+      "region_bn": "ঢাকা",
+      "color": "#2E9E48",
+      "house_cost": 200
+    },
+    "navy": {
+      "bn": "গাঢ় নীল",
+      "en": "Dark blue",
+      "region_bn": "ঢাকা",
+      "color": "#1E3A8A",
+      "house_cost": 200
+    }
+  },
+  "tiles": [
+    {
+      "id": 0,
+      "type": "go",
+      "bn": "যাত্রা শুরু",
+      "en": "Start (GO)",
+      "landmark_bn": "শুভ যাত্রা — প্রতিবার পার হলে ৳২০০",
+      "landmark_en": "Bon voyage — collect 200 each pass",
+      "motif": "sun_rickshaw",
+      "landmark_basis": "game"
+    },
+    {
+      "id": 1,
+      "type": "property",
+      "bn": "লামা বাজার",
+      "en": "Lama Bazar",
+      "group": "brown",
+      "price": 60,
+      "rent": [
+        2,
+        10,
+        30,
+        90,
+        160,
+        250
+      ],
+      "landmark_bn": "সিলেটের চা-বাগান",
+      "landmark_en": "Sylhet's tea gardens",
+      "motif": "tea_leaf",
+      "landmark_basis": "region"
+    },
+    {
+      "id": 2,
+      "type": "community",
+      "bn": "ভাগ্য পরীক্ষা",
+      "en": "Community Chest",
+      "landmark_bn": "ভাগ্যের ঝাঁপি",
+      "landmark_en": "The fortune basket",
+      "motif": "chest",
+      "landmark_basis": "game"
+    },
+    {
+      "id": 3,
+      "type": "property",
+      "bn": "মীরা বাজার",
+      "en": "Mira Bazar",
+      "group": "brown",
+      "price": 60,
+      "rent": [
+        4,
+        20,
+        60,
+        180,
+        320,
+        450
+      ],
+      "landmark_bn": "সিলেটের কমলা ও সাতকড়া",
+      "landmark_en": "Sylhet's oranges and shatkora",
+      "motif": "orange_fruit",
+      "landmark_basis": "region"
+    },
+    {
+      "id": 4,
+      "type": "tax",
+      "bn": "আয়কর",
+      "en": "Income Tax",
+      "amount": 200,
+      "landmark_bn": "সরকারি কোষাগার",
+      "landmark_en": "Public treasury",
+      "motif": "tax_stamp",
+      "landmark_basis": "game"
+    },
+    {
+      "id": 5,
+      "type": "rail",
+      "bn": "সিলেট স্টেশন",
+      "en": "Sylhet Station",
+      "price": 200,
+      "landmark_bn": "সুরমা পাড়ের রেলপথ",
+      "landmark_en": "Rail line of the Surma valley",
+      "motif": "train",
+      "landmark_basis": "landmark"
+    },
+    {
+      "id": 6,
+      "type": "property",
+      "bn": "আম্বরখানা",
+      "en": "Ambarkhana",
+      "group": "sky",
+      "price": 100,
+      "rent": [
+        6,
+        30,
+        90,
+        270,
+        400,
+        550
+      ],
+      "landmark_bn": "হযরত শাহজালাল (রহ.) দরগাহের নিকটে",
+      "landmark_en": "Near Hazrat Shahjalal's shrine",
+      "motif": "dome",
+      "landmark_basis": "nearby"
+    },
+    {
+      "id": 7,
+      "type": "chance",
+      "bn": "সুযোগ গ্রহণ",
+      "en": "Chance",
+      "landmark_bn": "সুযোগের চাকা",
+      "landmark_en": "Wheel of chance",
+      "motif": "question",
+      "landmark_basis": "game"
+    },
+    {
+      "id": 8,
+      "type": "property",
+      "bn": "জিন্দা বাজার",
+      "en": "Zinda Bazar",
+      "group": "sky",
+      "price": 100,
+      "rent": [
+        6,
+        30,
+        90,
+        270,
+        400,
+        550
+      ],
+      "landmark_bn": "সিলেট নগরীর প্রধান বিপণি এলাকা",
+      "landmark_en": "Sylhet's main shopping street",
+      "motif": "shop",
+      "landmark_basis": "landmark"
+    },
+    {
+      "id": 9,
+      "type": "property",
+      "bn": "বন্দর বাজার",
+      "en": "Bandar Bazar",
+      "group": "sky",
+      "price": 120,
+      "rent": [
+        8,
+        40,
+        100,
+        300,
+        450,
+        600
+      ],
+      "landmark_bn": "কীন ব্রিজ ও আলী আমজদের ঘড়ি, সুরমা তীরে",
+      "landmark_en": "Keane Bridge and Ali Amjad's clock on the Surma",
+      "motif": "clock_bridge",
+      "landmark_basis": "nearby"
+    },
+    {
+      "id": 10,
+      "type": "jail",
+      "bn": "জেলখানা",
+      "en": "Jail / Just visiting",
+      "landmark_bn": "শুধু দেখতে এসেছেন?",
+      "landmark_en": "Just visiting?",
+      "motif": "bars",
+      "landmark_basis": "game"
+    },
+    {
+      "id": 11,
+      "type": "property",
+      "bn": "আখাউড়া",
+      "en": "Akhaura",
+      "group": "pink",
+      "price": 140,
+      "rent": [
+        10,
+        50,
+        150,
+        450,
+        625,
+        750
+      ],
+      "landmark_bn": "আখাউড়া রেল জংশন ও স্থলবন্দর",
+      "landmark_en": "Akhaura rail junction and land port",
+      "motif": "junction",
+      "landmark_basis": "landmark"
+    },
+    {
+      "id": 12,
+      "type": "utility",
+      "bn": "বিদ্যুৎ সুবিধা",
+      "en": "Electricity",
+      "price": 150,
+      "landmark_bn": "পল্লী বিদ্যুতের আলো",
+      "landmark_en": "Light for every village",
+      "motif": "bulb",
+      "landmark_basis": "game"
+    },
+    {
+      "id": 13,
+      "type": "property",
+      "bn": "নন্দী বাড়ী",
+      "en": "Nandi Bari",
+      "group": "pink",
+      "price": 140,
+      "rent": [
+        10,
+        50,
+        150,
+        450,
+        625,
+        750
+      ],
+      "landmark_bn": "ব্রাহ্মণবাড়িয়ার ছানামুখী",
+      "landmark_en": "Brahmanbaria's chhanamukhi sweet",
+      "motif": "sweet",
+      "landmark_basis": "region"
+    },
+    {
+      "id": 14,
+      "type": "property",
+      "bn": "কলেজ রোড",
+      "en": "College Road",
+      "group": "pink",
+      "price": 160,
+      "rent": [
+        12,
+        60,
+        180,
+        500,
+        700,
+        900
+      ],
+      "landmark_bn": "শিক্ষাঙ্গনের পথ",
+      "landmark_en": "The college road",
+      "motif": "book",
+      "landmark_basis": "name"
+    },
+    {
+      "id": 15,
+      "type": "rail",
+      "bn": "ময়মনসিংহ স্টেশন",
+      "en": "Mymensingh Station",
+      "price": 200,
+      "landmark_bn": "ব্রহ্মপুত্রের শহরের জংশন",
+      "landmark_en": "Junction of the Brahmaputra city",
+      "motif": "train",
+      "landmark_basis": "landmark"
+    },
+    {
+      "id": 16,
+      "type": "property",
+      "bn": "পণ্ডিত পাড়া",
+      "en": "Pondit Para",
+      "group": "orange",
+      "price": 180,
+      "rent": [
+        14,
+        70,
+        200,
+        550,
+        750,
+        950
+      ],
+      "landmark_bn": "মুক্তাগাছার মণ্ডা",
+      "landmark_en": "Muktagachha's monda sweet",
+      "motif": "sweet",
+      "landmark_basis": "region"
+    },
+    {
+      "id": 17,
+      "type": "community",
+      "bn": "ভাগ্য পরীক্ষা",
+      "en": "Community Chest",
+      "landmark_bn": "ভাগ্যের ঝাঁপি",
+      "landmark_en": "The fortune basket",
+      "motif": "chest",
+      "landmark_basis": "game"
+    },
+    {
+      "id": 18,
+      "type": "property",
+      "bn": "কেওয়াটখালী",
+      "en": "Kewatkhali",
+      "group": "orange",
+      "price": 180,
+      "rent": [
+        14,
+        70,
+        200,
+        550,
+        750,
+        950
+      ],
+      "landmark_bn": "ব্রহ্মপুত্র নদের উপর কেওয়াটখালী সেতু",
+      "landmark_en": "Kewatkhali bridge over the Brahmaputra",
+      "motif": "arch_bridge",
+      "landmark_basis": "landmark"
+    },
+    {
+      "id": 19,
+      "type": "property",
+      "bn": "বড় বাজার",
+      "en": "Boro Bazar",
+      "group": "orange",
+      "price": 200,
+      "rent": [
+        16,
+        80,
+        220,
+        600,
+        800,
+        1000
+      ],
+      "landmark_bn": "ময়মনসিংহের পুরনো বাণিজ্যকেন্দ্র",
+      "landmark_en": "Mymensingh's old trading hub",
+      "motif": "scale",
+      "landmark_basis": "landmark"
+    },
+    {
+      "id": 20,
+      "type": "parking",
+      "bn": "বিশ্রামাগার",
+      "en": "Rest House (Free Parking)",
+      "landmark_bn": "এক কাপ চা, একটু বিশ্রাম",
+      "landmark_en": "A cup of tea, a little rest",
+      "motif": "tea_cup",
+      "landmark_basis": "game"
+    },
+    {
+      "id": 21,
+      "type": "property",
+      "bn": "বাটালী হিল",
+      "en": "Batali Hill",
+      "group": "red",
+      "price": 220,
+      "rent": [
+        18,
+        90,
+        250,
+        700,
+        875,
+        1050
+      ],
+      "landmark_bn": "চট্টগ্রাম নগরীর সর্বোচ্চ পাহাড়",
+      "landmark_en": "The highest hill in Chattogram city",
+      "motif": "hill",
+      "landmark_basis": "landmark"
+    },
+    {
+      "id": 22,
+      "type": "chance",
+      "bn": "সুযোগ গ্রহণ",
+      "en": "Chance",
+      "landmark_bn": "সুযোগের চাকা",
+      "landmark_en": "Wheel of chance",
+      "motif": "question",
+      "landmark_basis": "game"
+    },
+    {
+      "id": 23,
+      "type": "property",
+      "bn": "পাথর ঘাটা",
+      "en": "Pathorghata",
+      "group": "red",
+      "price": 220,
+      "rent": [
+        18,
+        90,
+        250,
+        700,
+        875,
+        1050
+      ],
+      "landmark_bn": "নামের অর্থ: পাথরের ঘাট",
+      "landmark_en": "The name means 'stone ghat'",
+      "motif": "ghat",
+      "landmark_basis": "name"
+    },
+    {
+      "id": 24,
+      "type": "property",
+      "bn": "মেহেদী বাগ",
+      "en": "Mehedibag",
+      "group": "red",
+      "price": 240,
+      "rent": [
+        20,
+        100,
+        300,
+        750,
+        925,
+        1100
+      ],
+      "landmark_bn": "নামের অর্থ: মেহেদির বাগান",
+      "landmark_en": "The name means 'henna garden'",
+      "motif": "leaf",
+      "landmark_basis": "name"
+    },
+    {
+      "id": 25,
+      "type": "rail",
+      "bn": "চট্টগ্রাম স্টেশন",
+      "en": "Chattogram Station",
+      "price": 200,
+      "landmark_bn": "বন্দরনগরীর রেলস্টেশন",
+      "landmark_en": "Station of the port city",
+      "motif": "train",
+      "landmark_basis": "landmark"
+    },
+    {
+      "id": 26,
+      "type": "property",
+      "bn": "লালদীঘির ময়দান",
+      "en": "Laldighi Maidan",
+      "group": "yellow",
+      "price": 260,
+      "rent": [
+        22,
+        110,
+        330,
+        800,
+        975,
+        1150
+      ],
+      "landmark_bn": "জব্বারের বলীখেলা — ১৯০৯ সাল থেকে",
+      "landmark_en": "Jabbar's Boli Khela wrestling, since 1909",
+      "motif": "wrestlers",
+      "landmark_basis": "landmark"
+    },
+    {
+      "id": 27,
+      "type": "property",
+      "bn": "আগ্রাবাদ",
+      "en": "Agrabad",
+      "group": "yellow",
+      "price": 260,
+      "rent": [
+        22,
+        110,
+        330,
+        800,
+        975,
+        1150
+      ],
+      "landmark_bn": "চট্টগ্রামের বাণিজ্যিক প্রাণকেন্দ্র",
+      "landmark_en": "Chattogram's commercial heart",
+      "motif": "tower",
+      "landmark_basis": "landmark"
+    },
+    {
+      "id": 28,
+      "type": "utility",
+      "bn": "পানি সুবিধা",
+      "en": "Water Supply",
+      "price": 150,
+      "landmark_bn": "মাটির কলসিতে বিশুদ্ধ পানি",
+      "landmark_en": "Clean water in a clay kolshi",
+      "motif": "kolshi",
+      "landmark_basis": "game"
+    },
+    {
+      "id": 29,
+      "type": "property",
+      "bn": "খুলশী",
+      "en": "Khulshi",
+      "group": "yellow",
+      "price": 280,
+      "rent": [
+        24,
+        120,
+        360,
+        850,
+        1025,
+        1200
+      ],
+      "landmark_bn": "পাহাড়ঘেরা আবাস, ফয়'স লেকের কাছে",
+      "landmark_en": "Hilly homes near Foy's Lake",
+      "motif": "hill_lake",
+      "landmark_basis": "nearby"
+    },
+    {
+      "id": 30,
+      "type": "gotojail",
+      "bn": "জেলে যান",
+      "en": "Go to Jail",
+      "landmark_bn": "সোজা জেলে যান!",
+      "landmark_en": "Go straight to jail!",
+      "motif": "whistle",
+      "landmark_basis": "game"
+    },
+    {
+      "id": 31,
+      "type": "property",
+      "bn": "ওয়ারী",
+      "en": "Wari",
+      "group": "green",
+      "price": 300,
+      "rent": [
+        26,
+        130,
+        390,
+        900,
+        1100,
+        1275
+      ],
+      "landmark_bn": "ঐতিহাসিক বলধা গার্ডেন",
+      "landmark_en": "The historic Baldha Garden",
+      "motif": "flower",
+      "landmark_basis": "landmark"
+    },
+    {
+      "id": 32,
+      "type": "property",
+      "bn": "মতিঝিল",
+      "en": "Motijheel",
+      "group": "green",
+      "price": 300,
+      "rent": [
+        26,
+        130,
+        390,
+        900,
+        1100,
+        1275
+      ],
+      "landmark_bn": "শাপলা চত্বর",
+      "landmark_en": "Shapla Square",
+      "motif": "shapla",
+      "landmark_basis": "landmark"
+    },
+    {
+      "id": 33,
+      "type": "community",
+      "bn": "ভাগ্য পরীক্ষা",
+      "en": "Community Chest",
+      "landmark_bn": "ভাগ্যের ঝাঁপি",
+      "landmark_en": "The fortune basket",
+      "motif": "chest",
+      "landmark_basis": "game"
+    },
+    {
+      "id": 34,
+      "type": "property",
+      "bn": "ধানমন্ডি",
+      "en": "Dhanmondi",
+      "group": "green",
+      "price": 320,
+      "rent": [
+        28,
+        150,
+        450,
+        1000,
+        1200,
+        1400
+      ],
+      "landmark_bn": "ধানমন্ডি লেক ও রবীন্দ্র সরোবর",
+      "landmark_en": "Dhanmondi Lake and Rabindra Sarobar",
+      "motif": "lake_boat",
+      "landmark_basis": "landmark"
+    },
+    {
+      "id": 35,
+      "type": "rail",
+      "bn": "ঢাকা স্টেশন",
+      "en": "Dhaka Station",
+      "price": 200,
+      "landmark_bn": "কমলাপুরের ছাতা-আকৃতির ছাদ",
+      "landmark_en": "Kamalapur's umbrella-shell roof",
+      "motif": "umbrella_roof",
+      "landmark_basis": "landmark"
+    },
+    {
+      "id": 36,
+      "type": "chance",
+      "bn": "সুযোগ গ্রহণ",
+      "en": "Chance",
+      "landmark_bn": "সুযোগের চাকা",
+      "landmark_en": "Wheel of chance",
+      "motif": "question",
+      "landmark_basis": "game"
+    },
+    {
+      "id": 37,
+      "type": "property",
+      "bn": "বনানী",
+      "en": "Banani",
+      "group": "navy",
+      "price": 350,
+      "rent": [
+        35,
+        175,
+        500,
+        1100,
+        1300,
+        1500
+      ],
+      "landmark_bn": "বনানী লেকের সবুজ পাড়",
+      "landmark_en": "The green banks of Banani Lake",
+      "motif": "lake_trees",
+      "landmark_basis": "landmark"
+    },
+    {
+      "id": 38,
+      "type": "tax",
+      "bn": "কর পরিশোধ",
+      "en": "Tax Payment (Luxury Tax)",
+      "amount": 100,
+      "landmark_bn": "বিলাস কর",
+      "landmark_en": "Luxury tax",
+      "motif": "diamond",
+      "landmark_basis": "game"
+    },
+    {
+      "id": 39,
+      "type": "property",
+      "bn": "গুলশান",
+      "en": "Gulshan",
+      "group": "navy",
+      "price": 400,
+      "rent": [
+        50,
+        200,
+        600,
+        1400,
+        1700,
+        2000
+      ],
+      "landmark_bn": "লেকঘেরা কূটনৈতিক পাড়া",
+      "landmark_en": "Lakeside diplomatic quarter",
+      "motif": "towers",
+      "landmark_basis": "landmark"
+    }
+  ],
+  "cards": {
+    "chance": [
+      {
+        "id": "S01",
+        "action": "advance_to",
+        "target": 0,
+        "bn": "যাত্রা শুরুর ঘরে চলে যান। ব্যাংক থেকে ৳২০০ ভাতা নিন।",
+        "en": "Advance to Start. Collect Tk 200."
+      },
+      {
+        "id": "S02",
+        "action": "advance_to",
+        "target": 24,
+        "bn": "চট্টগ্রামের মেহেদী বাগে যান। যাত্রা শুরু পার হলে ৳২০০ নিন।",
+        "en": "Advance to Mehedibag. If you pass Start, collect Tk 200."
+      },
+      {
+        "id": "S03",
+        "action": "advance_to",
+        "target": 11,
+        "bn": "আখাউড়ায় যান। যাত্রা শুরু পার হলে ৳২০০ নিন।",
+        "en": "Advance to Akhaura. If you pass Start, collect Tk 200."
+      },
+      {
+        "id": "S04",
+        "action": "nearest_utility",
+        "bn": "নিকটতম সেবা ঘরে (বিদ্যুৎ/পানি) যান। মালিক থাকলে ছক্কা চেলে প্রাপ্ত সংখ্যার ১০ গুণ ভাড়া দিন।",
+        "en": "Advance to the nearest utility. If owned, roll the dice and pay the owner 10x the roll."
+      },
+      {
+        "id": "S05",
+        "action": "nearest_rail",
+        "bn": "নিকটতম রেলওয়ে স্টেশনে যান। মালিক থাকলে দ্বিগুণ ভাড়া দিন।",
+        "en": "Advance to the nearest railway station. If owned, pay the owner twice the rent."
+      },
+      {
+        "id": "S06",
+        "action": "nearest_rail",
+        "bn": "নিকটতম রেলওয়ে স্টেশনে যান। মালিক থাকলে দ্বিগুণ ভাড়া দিন।",
+        "en": "Advance to the nearest railway station. If owned, pay the owner twice the rent."
+      },
+      {
+        "id": "S07",
+        "action": "collect",
+        "amount": 50,
+        "bn": "ব্যাংক আপনাকে ৳৫০ লভ্যাংশ দিয়েছে।",
+        "en": "The bank pays you a dividend of Tk 50."
+      },
+      {
+        "id": "S08",
+        "action": "jail_free",
+        "bn": "জেলমুক্তি কার্ড! প্রয়োজন না হওয়া পর্যন্ত রেখে দিন।",
+        "en": "Get out of jail free. Keep this card until needed."
+      },
+      {
+        "id": "S09",
+        "action": "move_back",
+        "steps": 3,
+        "bn": "যানজটে আটকে গেছেন! তিন ঘর পিছিয়ে যান।",
+        "en": "Stuck in a traffic jam! Go back 3 squares."
+      },
+      {
+        "id": "S10",
+        "action": "go_to_jail",
+        "bn": "সরাসরি জেলখানায় যান। যাত্রা শুরু পার হবেন না, ৳২০০ পাবেন না।",
+        "en": "Go directly to jail. Do not pass Start, do not collect Tk 200."
+      },
+      {
+        "id": "S11",
+        "action": "repairs",
+        "per_house": 25,
+        "per_hotel": 100,
+        "bn": "সম্পত্তি মেরামত: প্রতিটি বাড়ির জন্য ৳২৫ ও প্রতিটি হোটেলের জন্য ৳১০০ দিন।",
+        "en": "General repairs: pay Tk 25 per house and Tk 100 per hotel."
+      },
+      {
+        "id": "S12",
+        "action": "pay",
+        "amount": 15,
+        "bn": "ট্রাফিক আইন ভঙ্গের জরিমানা ৳১৫ দিন।",
+        "en": "Traffic fine. Pay Tk 15."
+      },
+      {
+        "id": "S13",
+        "action": "advance_to",
+        "target": 5,
+        "bn": "সিলেট স্টেশন থেকে ট্রেনে চড়ুন। যাত্রা শুরু পার হলে ৳২০০ নিন।",
+        "en": "Take a train from Sylhet Station. If you pass Start, collect Tk 200."
+      },
+      {
+        "id": "S14",
+        "action": "advance_to",
+        "target": 39,
+        "bn": "গুলশানে বেড়াতে যান।",
+        "en": "Take a walk to Gulshan."
+      },
+      {
+        "id": "S15",
+        "action": "pay_each",
+        "amount": 50,
+        "bn": "আপনি ক্লাবের সভাপতি নির্বাচিত হয়েছেন। প্রত্যেক খেলোয়াড়কে ৳৫০ দিন।",
+        "en": "You are elected club president. Pay each player Tk 50."
+      },
+      {
+        "id": "S16",
+        "action": "collect",
+        "amount": 150,
+        "bn": "আপনার ফ্ল্যাটের ঋণের মেয়াদ পূর্ণ হয়েছে। ৳১৫০ পান।",
+        "en": "Your building loan matures. Collect Tk 150."
+      }
+    ],
+    "community": [
+      {
+        "id": "V01",
+        "action": "advance_to",
+        "target": 0,
+        "bn": "যাত্রা শুরুর ঘরে চলে যান। ব্যাংক থেকে ৳২০০ ভাতা নিন।",
+        "en": "Advance to Start. Collect Tk 200."
+      },
+      {
+        "id": "V02",
+        "action": "collect",
+        "amount": 200,
+        "bn": "ব্যাংকের হিসাবে ভুল, আপনার পক্ষে! ৳২০০ পান।",
+        "en": "Bank error in your favour. Collect Tk 200."
+      },
+      {
+        "id": "V03",
+        "action": "pay",
+        "amount": 50,
+        "bn": "ডাক্তারের ফি ৳৫০ দিন।",
+        "en": "Doctor's fee. Pay Tk 50."
+      },
+      {
+        "id": "V04",
+        "action": "collect",
+        "amount": 50,
+        "bn": "শেয়ারবাজারে শেয়ার বিক্রি করে ৳৫০ লাভ হয়েছে।",
+        "en": "From sale of stock you get Tk 50."
+      },
+      {
+        "id": "V05",
+        "action": "jail_free",
+        "bn": "জেলমুক্তি কার্ড! প্রয়োজন না হওয়া পর্যন্ত রেখে দিন।",
+        "en": "Get out of jail free. Keep this card until needed."
+      },
+      {
+        "id": "V06",
+        "action": "go_to_jail",
+        "bn": "সরাসরি জেলখানায় যান। যাত্রা শুরু পার হবেন না, ৳২০০ পাবেন না।",
+        "en": "Go directly to jail. Do not pass Start, do not collect Tk 200."
+      },
+      {
+        "id": "V07",
+        "action": "collect",
+        "amount": 100,
+        "bn": "ঈদ বোনাস! ব্যাংক থেকে ৳১০০ পান।",
+        "en": "Eid bonus! Collect Tk 100."
+      },
+      {
+        "id": "V08",
+        "action": "collect",
+        "amount": 20,
+        "bn": "আয়কর ফেরত পেয়েছেন। ৳২০ পান।",
+        "en": "Income tax refund. Collect Tk 20."
+      },
+      {
+        "id": "V09",
+        "action": "collect_each",
+        "amount": 10,
+        "bn": "আজ আপনার জন্মদিন! প্রত্যেক খেলোয়াড় আপনাকে ৳১০ উপহার দেবে।",
+        "en": "It is your birthday! Collect Tk 10 from every player."
+      },
+      {
+        "id": "V10",
+        "action": "collect",
+        "amount": 100,
+        "bn": "জীবন বীমার মেয়াদ পূর্ণ হয়েছে। ৳১০০ পান।",
+        "en": "Life insurance matures. Collect Tk 100."
+      },
+      {
+        "id": "V11",
+        "action": "pay",
+        "amount": 100,
+        "bn": "হাসপাতালের বিল ৳১০০ দিন।",
+        "en": "Hospital bill. Pay Tk 100."
+      },
+      {
+        "id": "V12",
+        "action": "pay",
+        "amount": 50,
+        "bn": "স্কুলের বেতন ৳৫০ দিন।",
+        "en": "School fees. Pay Tk 50."
+      },
+      {
+        "id": "V13",
+        "action": "collect",
+        "amount": 25,
+        "bn": "পরামর্শ ফি হিসেবে ৳২৫ পান।",
+        "en": "Consultancy fee. Collect Tk 25."
+      },
+      {
+        "id": "V14",
+        "action": "repairs",
+        "per_house": 40,
+        "per_hotel": 115,
+        "bn": "রাস্তা মেরামত: প্রতিটি বাড়ির জন্য ৳৪০ ও প্রতিটি হোটেলের জন্য ৳১১৫ দিন।",
+        "en": "Street repairs: pay Tk 40 per house and Tk 115 per hotel."
+      },
+      {
+        "id": "V15",
+        "action": "collect",
+        "amount": 10,
+        "bn": "পহেলা বৈশাখের পিঠা উৎসবে দ্বিতীয় পুরস্কার! ৳১০ পান।",
+        "en": "Second prize at the Pohela Boishakh pitha festival! Collect Tk 10."
+      },
+      {
+        "id": "V16",
+        "action": "collect",
+        "amount": 100,
+        "bn": "উত্তরাধিকার সূত্রে ৳১০০ পেয়েছেন।",
+        "en": "You inherit Tk 100."
+      }
+    ]
+  },
+  "tokens": [
+    {
+      "bn": "নৌকা",
+      "en": "Boat",
+      "color": "#E53935"
+    },
+    {
+      "bn": "রিকশা",
+      "en": "Rickshaw",
+      "color": "#1E88E5"
+    },
+    {
+      "bn": "বাঘ",
+      "en": "Tiger",
+      "color": "#43A047"
+    },
+    {
+      "bn": "ইলিশ",
+      "en": "Hilsa",
+      "color": "#FB8C00"
+    },
+    {
+      "bn": "শাপলা",
+      "en": "Shapla",
+      "color": "#8E24AA"
+    },
+    {
+      "bn": "কাঁঠাল",
+      "en": "Jackfruit",
+      "color": "#00ACC1"
+    }
+  ],
+  "money_notes": [
+    {
+      "note": 500,
+      "count_at_start": 2
+    },
+    {
+      "note": 100,
+      "count_at_start": 2
+    },
+    {
+      "note": 50,
+      "count_at_start": 2
+    },
+    {
+      "note": 20,
+      "count_at_start": 6
+    },
+    {
+      "note": 10,
+      "count_at_start": 5
+    },
+    {
+      "note": 5,
+      "count_at_start": 5
+    },
+    {
+      "note": 1,
+      "count_at_start": 5
+    }
+  ],
+  "glossary": [
+    {
+      "bn": "যাত্রা শুরু",
+      "en": "GO / Start"
+    },
+    {
+      "bn": "ঘর",
+      "en": "Square / tile"
+    },
+    {
+      "bn": "গুটি",
+      "en": "Token"
+    },
+    {
+      "bn": "ছক্কা",
+      "en": "Dice"
+    },
+    {
+      "bn": "চাল",
+      "en": "Turn / move"
+    },
+    {
+      "bn": "জোড়া (ডাবল)",
+      "en": "Doubles"
+    },
+    {
+      "bn": "জমি / শহর",
+      "en": "Property / city"
+    },
+    {
+      "bn": "রেলওয়ে স্টেশন",
+      "en": "Railway station"
+    },
+    {
+      "bn": "সেবা (বিদ্যুৎ/পানি)",
+      "en": "Utility"
+    },
+    {
+      "bn": "বাড়ি",
+      "en": "House"
+    },
+    {
+      "bn": "হোটেল",
+      "en": "Hotel"
+    },
+    {
+      "bn": "ভাড়া",
+      "en": "Rent"
+    },
+    {
+      "bn": "দলিল কার্ড",
+      "en": "Title deed"
+    },
+    {
+      "bn": "বন্ধক",
+      "en": "Mortgage"
+    },
+    {
+      "bn": "বন্ধক ছাড়ানো",
+      "en": "Unmortgage"
+    },
+    {
+      "bn": "নিলাম",
+      "en": "Auction"
+    },
+    {
+      "bn": "লেনদেন",
+      "en": "Trade"
+    },
+    {
+      "bn": "জেলখানা",
+      "en": "Jail"
+    },
+    {
+      "bn": "জামিন",
+      "en": "Bail"
+    },
+    {
+      "bn": "জেলমুক্তি কার্ড",
+      "en": "Get-out-of-jail-free card"
+    },
+    {
+      "bn": "বিশ্রামাগার",
+      "en": "Free parking"
+    },
+    {
+      "bn": "আয়কর",
+      "en": "Income tax"
+    },
+    {
+      "bn": "কর পরিশোধ",
+      "en": "Luxury tax"
+    },
+    {
+      "bn": "সুযোগ গ্রহণ",
+      "en": "Chance"
+    },
+    {
+      "bn": "ভাগ্য পরীক্ষা",
+      "en": "Community chest"
+    },
+    {
+      "bn": "ভাতা",
+      "en": "Salary for passing GO"
+    },
+    {
+      "bn": "নগদ টাকা",
+      "en": "Cash"
+    },
+    {
+      "bn": "মোট সম্পদ",
+      "en": "Net worth"
+    },
+    {
+      "bn": "দেউলিয়া",
+      "en": "Bankrupt"
+    },
+    {
+      "bn": "বিজয়ী",
+      "en": "Winner"
+    }
+  ]
+}
