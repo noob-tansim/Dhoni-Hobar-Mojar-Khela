@@ -43,7 +43,7 @@
     "max_players": 6,
     "auction_enabled": true,
     "auction_seconds": 15,
-    "auction_extend_seconds": 6,
+    "auction_extend_seconds": 10,
     "auction_min_increment": 10,
     "trade_enabled": true,
     "house_supply": 32,
