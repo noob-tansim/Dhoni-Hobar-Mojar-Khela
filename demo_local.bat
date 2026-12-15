@@ -1,9 +1,9 @@
 @echo off
 cd /d "%~dp0"
-echo Local practice only. For LAN play start DhoniServer and join from separate computers.
+echo Choose New Game for local play, or join a LAN room.
 if exist "dist\DhoniClient.exe" (
-    "dist\DhoniClient.exe" --demo
+    "dist\DhoniClient.exe"
 ) else (
-    python client_gui.py --demo
+    python client_gui.py
 )
 if errorlevel 1 pause

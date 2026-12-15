@@ -278,8 +278,8 @@ def sc_myturn(root, data, args):
 
 
 def sc_midgame(root, data, args):
-    _midgame(root, data, args)
-    pump(root, 2.2)                          # dice tumble + walk; the rent toast is still showing
+    win = _midgame(root, data, args)
+    wait_for_landing(root, win)
     return [("midgame", root)]
 
 
@@ -294,7 +294,7 @@ def sc_buy(root, data, args):
                 ev("move", "রহিম ১০ ঘর এগিয়ে 'খুলশী'-এ গেলেন", pid=1, frm=19, to=29),
                 ev("offer", "'খুলশী' কারো নয় — দাম ৳২৮০। কিনবেন?", pid=1, tile=29), proof(True)),
          make_state(data, players, OWNERS, phase="buy", current=1, pending_buy=29, last_dice=[6, 4], turn_left=50))
-    pump(root, 3.4)
+    wait_for_landing(root, win)
     return [("buy", root)]
 
 
@@ -310,7 +310,7 @@ def sc_card(root, data, args):
                 ev("card", "সুযোগ গ্রহণ: ব্যাংক আপনাকে ৳১৫০ লভ্যাংশ দিচ্ছে।", pid=1, card="S07", deck="chance"),
                 ev("collect", "রহিম ব্যাংক থেকে ৳১৫০ পেলেন (কার্ড)", to=1, amount=150), proof(True)),
          make_state(data, players, OWNERS, phase="act", current=1, last_dice=[5, 4], turn_left=50))
-    pump(root, 2.4)
+    wait_for_landing(root, win)
     return [("card", root)]
 
 
@@ -346,7 +346,8 @@ def sc_tooltip(root, data, args):
     """Hover tooltip: the deed of a square next to the mouse."""
     win = _midgame(root, data, args, animate=False)
     pump(root, 0.6)
-    x0, y0, x1, y1 = cg.tile_rect(26)
+    x1, y1 = win.table.view.point(26)
+    x1 -= win.canvas.canvasx(0)
     win.show_tooltip(26, win.canvas.winfo_rootx() + int(x1), win.canvas.winfo_rooty() + int(y1))
     pump(root, 0.2)
     return [("tooltip", root)]
@@ -517,6 +518,15 @@ def grab(widget, path: Path):
     print(f"saved {path}  ({x1 - x0}x{y1 - y0} logical px, window {top.winfo_width()}x{top.winfo_height()})")
 
 
+def wait_for_landing(root, win, timeout=8):
+    pump(root, .1)  # allow queued events to start the animation
+    until = time.monotonic() + timeout
+    while win.animating() and time.monotonic() < until:
+        pump(root, .04)
+    if win.animating():
+        raise RuntimeError("the token did not finish its route")
+
+
 def selftest(args) -> int:
     """Check the animation contract and the bid buttons, and measure the STATE render time."""
     data = load_game_data()
@@ -525,16 +535,23 @@ def selftest(args) -> int:
     win = None
     try:
         win = _midgame(root, data, args)
-        pump(root, 2.0)
-        if win.animating():
-            fails.append("animation still running 2.0 s after the batch")
+        wait_for_landing(root, win)
+        if win.table.close or win.tok_xy != win._targets():
+            fails.append("the landing did not restore the overview positions")
         # 1. a walk of 9 squares: the token is held at 'frm' during the tumble, then walks square by square
         feed(win, my_turn_batch(), make_state(data, midgame_players(), OWNERS, phase="act", current=1,
                                               last_dice=[4, 5]))
         pump(root, 0.25)
         if win.anim_pos.get(1) != 4:
             fails.append(f"token should wait on square 4 during the dice tumble, is {win.anim_pos.get(1)}")
-        pump(root, 0.48)
+        pump(root, cg.motion.THROW_MS / 1000)
+        if not win._tumble_faces or any(p.frame != cg.motion.ROLL_FRAMES - 1 for p in win._tumble_faces):
+            fails.append("the settled dice were not held for reading")
+        if win.anim_pos.get(1) != 4:
+            fails.append("the token started moving before the dice could be read")
+        pump(root, cg.motion.READ_MS / 1000 + .45)
+        if not win.table.close:
+            fails.append("the follow camera never took over")
         mid = win.anim_pos.get(1)
         if mid is None or not 4 < mid < 13:
             fails.append(f"token should be walking between 4 and 13, is {mid}")
@@ -543,6 +560,21 @@ def selftest(args) -> int:
         pump(root, 0.08)
         if win.animating():
             fails.append("a newer STATE did not finish the animation")
+        if win.table.close or win.tok_xy != win._targets():
+            fails.append("interruption left an offset or airborne piece")
+        # Camera-off play still uses the animated pose and restores its resting sprite.
+        win.camera = False
+        cues = []
+        play = win.sfx
+        win.sfx = cues.append
+        win._start_animation([{"kind": "move", "pid": 1, "frm": 11, "to": 13}], [1, 1])
+        wait_for_landing(root, win)
+        win.sfx = play
+        win.camera = True
+        if cues != ["impact1", "impact2", "impact3", "step", "land"]:
+            fails.append(f"unexpected impact sounds: {cues}")
+        if win.table.close or win.tok_xy != win._targets():
+            fails.append("overview-only move left a misplaced piece")
         # 3. long or backward moves jump
         win._start_animation([{"kind": "move", "pid": 2, "frm": 10, "to": 30}], None)
         if win.anim_queue and win.anim_queue[0][1] != [30]:
@@ -552,9 +584,17 @@ def selftest(args) -> int:
         if win.anim_queue and win.anim_queue[0][1] != [10]:
             fails.append("a backward move should jump")
         win._finish_animation()
+        win._start_animation([{"kind": "move", "pid": 1, "frm": 13, "to": 20}], [4, 3])
+        pump(root, .2)
+        win.escape(argparse.Namespace(widget=win.root))
+        if win.animating() or win._tumble_job or win._anim_job:
+            fails.append("Escape left pending animation callbacks")
+        win._start_animation([{"kind": "move", "pid": 1, "frm": 13, "to": 20}], [4, 3])
         # 4. quick-bid buttons send max(min_next, high_bid + inc)
         feed(win, auction_state(data))
         pump(root, 0.3)
+        if win.animating():
+            fails.append("auction did not interrupt the roll")
         win.net.sent.clear()
         for b in win.ov_widgets["quick"]:
             b.invoke()

@@ -4,9 +4,24 @@ A Bangla property trading game for **2–6 players** on the same Wi-Fi or LAN. B
 
 **[Download the Windows game](https://github.com/noob-tansim/Dhoni-Hobar-Mojar-Khela/releases/latest/download/Dhoni-CSE3111.zip)** · [How to play](docs/PROJECT_GUIDE.md) · [Network protocol](docs/PROTOCOL.md) · [Test results](docs/REPORT.md)
 
-![Bangla board with four players, dice and a live event log](docs/screens/midgame.png)
+## Play the desktop upgrade on `abd`
 
-## Play a quick match
+Run `python client_gui.py` or double-click `demo_local.bat`. The launcher uses the local `dist/DhoniClient.exe` when present. Run from source if you have an older packaged client. The public release linked above may predate this branch.
+
+[![Bangla main menu](docs/screens/home.png)](docs/screens/home.png)
+
+1. Choose **নতুন খেলা** to set a name, one to five bots and a round limit. Choose **সীমাহীন** to play until one player remains. The default is ten rounds against two bots.
+2. Choose **LAN-এ যোগ দিন** to find a room, enter an address or spectate. Start the server separately for LAN play.
+3. **সেটিংস** saves your music, effects, camera and tutorial preferences on this computer. **খেলার নিয়ম** opens the guide.
+4. During a match, press **Esc** to finish an animation or open **মেনু** when the board is still. The server clock continues. Returning home ends local practice or disconnects you from a LAN room.
+
+| Full board | Following a roll |
+| --- | --- |
+| [![Tabletop view](docs/screens/tabletop.png)](docs/screens/tabletop.png) | [![Camera close-up](docs/screens/follow.png)](docs/screens/follow.png) |
+
+The camera follows each move and returns to the full board for decisions. Hover over a tile to preview its deed or click it for details. See the [development roadmap](ROADMAP.md) for the next milestones.
+
+## Play the published Windows release
 
 1. Download the Windows ZIP above and extract it to a writable folder. It includes both executables, the Python source, tests and documentation. The Windows builds are unsigned.
 2. Open `dist/DhoniClient.exe` and choose **বটের সাথে খেলুন** to play ten rounds against two bots. You can also double-click `demo_local.bat`.
@@ -33,7 +48,7 @@ This CSE-3111 project uses Python's socket module and a Tkinter desktop client. 
 Extract the [Windows release](https://github.com/noob-tansim/Dhoni-Hobar-Mojar-Khela/releases/latest) on each laptop. Connect the laptops to the same trusted LAN or Wi-Fi network. For the lab demonstration, run one server and join with three to five players across the laptops. Leave each console open. See the [lab guide](docs/PROJECT_GUIDE.md) for evidence to show against each requirement.
 
 1. Start **`dist/DhoniServer.exe`** on one laptop. Keep its log window open. The server prints its LAN addresses.
-2. On each laptop, open **`dist/DhoniClient.exe`**. Enter a different name. Use **LAN-এ সার্ভার খুঁজুন** to select the room, or enter the server's IPv4 address and TCP port `5050`. Click **যুক্ত হোন**.
+2. On each laptop, open **`dist/DhoniClient.exe`**. If the main menu appears, select **LAN-এ যোগ দিন**. Enter a different name. Use **LAN-এ সার্ভার খুঁজুন** to select the room, or enter the server's IPv4 address and TCP port `5050`. Click **যুক্ত হোন**.
 3. The first player hosts. Click **খেলা শুরু করুন** after everyone joins. A spectator can join during a game by selecting **দর্শক হিসেবে যোগ দিন**.
 4. Click a square to read its deed. Use **সম্পদ** to manage property, **নিয়ম** for rules and **নেটওয়ার্ক** for latency, traffic and dice checks.
 
@@ -73,6 +88,8 @@ Practice uses real TCP connections on one computer. The two bots join after the 
 
 ## Sound
 
+The Windows client includes two [original music loops](assets/music/README.md). [River Lights](assets/music/river-lights.wav) plays in the menu and [Tea Gardens](assets/music/tea-gardens.wav) plays during a match. Switch music independently from effects in Settings. Use `--mute` to start with both off.
+
 The Windows client uses short, locally generated WAV effects. Toggle **শব্দ** in the game or launch with `--mute`. [Preview the cues](docs/sound-preview.wav) in order of dice, money, purchase, turn, notification, auction win, jail and game over.
 
 ## Verify the project
@@ -92,6 +109,8 @@ The last command uses five automated players and a spectator. Match outcomes var
 - [Board, cards and economy](data/DhoniHobar_GameData.xlsx)
 
 ## Development
+
+The angled board uses pre-rendered PNGs and sprite sheets. Rebuild them with `python tools/build_tabletop.py` using Pillow, freetype-py and uharfbuzz. Rebuild the soundtrack with `python tools/compose_music.py` using NumPy. These build dependencies are optional for play.
 
 The server reads `data/game_data.json`. Rebuild its workbook with `python tools/make_spreadsheet.py` using openpyxl. To regenerate the coin, dice and tile artwork, run `python tools/build_sprites.py` using Pillow. Use `python tools/build_exe.py` in a Windows virtual environment with PyInstaller to rebuild the two executables. The compiled programs are unsigned.
 
