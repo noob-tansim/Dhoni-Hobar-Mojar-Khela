@@ -1,4 +1,4 @@
-"""Render original isometric board plates and transparent animation sheets. Requires Pillow."""
+"""Render original isometric board plates and transparent animation sheets. Requires Pillow, freetype-py and uharfbuzz."""
 
 import json
 import math
@@ -12,7 +12,8 @@ from PIL import Image, ImageColor, ImageDraw, ImageFilter
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from board_view import ASPECT, CLOSE, WIDTHS, View
+from board_view import ASPECT, CLOSE, CORNER, STEP, WIDTHS, View
+from common import taka
 from gui_art import TOKEN_COLORS
 from motion import LEAN_STEPS, PIECE_SIZE, ROLL_COLUMNS, ROLL_FRAMES, ROLL_SIZE
 
@@ -109,6 +110,89 @@ def waterfront(p):
     p.poly([(47, -60), (87, -60), (77, -54), (56, -54)], "#122535")
     p.poly([(67, -85), (51, -62), (67, -62)], "#ffdf92")
     p.poly([(70, -79), (70, -62), (81, -62)], "#d56643")
+
+
+def lettering(data):
+    """Shape Bangla before projecting the lettering onto each tile's local axes."""
+    import freetype
+    import uharfbuzz as hb
+    from PIL import ImageChops
+
+    path = ROOT / "assets/fonts/HindSiliguri-Bold.ttf"
+    face = freetype.Face(str(path))
+    face.set_pixel_sizes(0, 96)
+    font = hb.Font(hb.Face(path.read_bytes()))
+    font.scale = (96 * 64, 96 * 64)
+
+    def line(text):
+        buf = hb.Buffer()
+        buf.add_str(text)
+        buf.guess_segment_properties()
+        hb.shape(font, buf)
+        mask = Image.new("L", (2048, 192))
+        x = 32
+        for glyph, pos in zip(buf.glyph_infos, buf.glyph_positions):
+            face.load_glyph(glyph.codepoint, freetype.FT_LOAD_RENDER)
+            slot = face.glyph
+            bitmap = slot.bitmap
+            if bitmap.width:
+                ink = Image.frombytes("L", (bitmap.width, bitmap.rows), bytes(bitmap.buffer))
+                left = round(x + pos.x_offset / 64) + slot.bitmap_left
+                top = 128 - round(pos.y_offset / 64) - slot.bitmap_top
+                box = (left, top, left + ink.width, top + ink.height)
+                mask.paste(ImageChops.lighter(mask.crop(box), ink), box)
+            x += pos.x_advance / 64
+        return mask.crop(mask.getbbox())
+
+    view = View(1000, 0, 0)
+
+    def project(tile, text, price):
+        # Local left-to-right runs against play order. Down runs from band to rim.
+        x, y = view.point(tile, 1, 0)
+        ax, ay = view.point(tile, 0, 0)
+        bx, by = view.point(tile, 1, 1)
+        corner = tile % 10 == 0
+        scale = 4
+        width = (72 if corner else 52) * scale
+        height = (10 if price else 14) * scale
+        words = [text] if corner or price else text.split(maxsplit=1)
+        lines = [line(word) for word in words]
+        stretch = min(height / max(im.height for im in lines), width / max(im.width for im in lines))
+        row = round(1.22 * height)
+        mask = Image.new("L", (width, row * len(lines)))
+        for j, im in enumerate(lines):
+            size = round(im.width * stretch), round(im.height * stretch)
+            mask.paste(
+                im.resize(size, Image.Resampling.LANCZOS),
+                ((width - size[0]) // 2, j * row + (row - size[1]) // 2),
+            )
+
+        # Inverse affine mapping for Pillow, including the board's foreshortening.
+        depth = view.width * CORNER / math.sqrt(2)
+        side = depth if corner else view.width * STEP / math.sqrt(2)
+        a, c = (ax - x) / side, (ay - y) / side
+        b, d = (bx - x) / depth, (by - y) / depth
+        det = a * d - b * c
+        a, b, c, d = d / det, -b / det, -c / det, a / det
+        mid = 40 * scale
+        matrix = (a, b, mask.width / 2 - mid * (a + b), c, d, mask.height / 2 - mid * (c + d))
+        alpha = mask.transform((2 * mid, 2 * mid), Image.Transform.AFFINE, matrix, Image.Resampling.BICUBIC)
+        image = Image.new("RGBA", alpha.size, "#344960" if price else "#102936")
+        image.putalpha(alpha)
+        return image
+
+    with ZipFile(OUT / "labels.zip", "w") as archive:
+        for tile in data["tiles"]:
+            value = tile.get("price") or tile.get("amount")
+            for kind, text in (("name", tile["bn"]), ("price", taka(value) if value else None)):
+                if text is None:
+                    continue
+                master = project(tile["id"], text, kind == "price")
+                for w in (*WIDTHS, CLOSE):
+                    size = round(w * 0.08)
+                    buf = BytesIO()
+                    master.resize((size, size), Image.Resampling.LANCZOS).save(buf, format="PNG")
+                    archive.writestr(ZipInfo(f"{w}/{kind}{tile['id']}.png"), buf.getvalue())
 
 
 def board(data):
@@ -442,4 +526,6 @@ if __name__ == "__main__":
     OUT.mkdir(exist_ok=True)
     sheet()
     motion_sheets()
-    board(json.loads((ROOT / "data/game_data.json").read_text(encoding="utf8")))
+    data = json.loads((ROOT / "data/game_data.json").read_text(encoding="utf8"))
+    board(data)
+    lettering(data)

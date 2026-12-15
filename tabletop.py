@@ -2,12 +2,14 @@
 
 import json
 import tkinter as tk
+from pathlib import Path
 from zipfile import ZipFile
 
 from board_view import CLOSE, View
 from common import ROOT, taka
 from motion import LEAN_STEPS, PIECE_SIZE, ROLL_COLUMNS, ROLL_FRAMES, ROLL_SIZE
 
+MARKER_DEPTH = 0.815
 ART = ROOT / "assets" / "tabletop"
 
 
@@ -59,6 +61,14 @@ class Table:
         self.plates = {
             w: tk.PhotoImage(master=canvas, file=str(ART / f"board-{w}.png")) for w in (width, CLOSE)
         }
+        self.lettering = {}
+        with ZipFile(ART / "labels.zip") as archive:
+            for w in (width, CLOSE):
+                self.lettering[w] = {
+                    Path(name).stem: tk.PhotoImage(master=canvas, data=archive.read(name), format="png")
+                    for name in archive.namelist()
+                    if name.startswith(f"{w}/")
+                }
         self.offset = (0, 0)
         self.view = View(width, center, center)
         self.close = False
@@ -74,53 +84,24 @@ class Table:
         tags = ("world", "base")
         cv.create_image(self.m, self.m, image=self.plates[w], tags=tags)
         unit = w / 1000
+        labels = self.lettering[w]
         for tile in board["tiles"]:
             i = tile["id"]
-            x, y = self.view.point(i, 0.5, 0.56 if i % 10 else 0.5)
-            y -= unit * 4
-            price = tile.get("price") or tile.get("amount")
-            if tile.get("motif"):
-                size = 34 if i % 10 == 0 else 20 if price else 27
-                self.motifs.draw(cv, tile["motif"], x, y - (7 if price else 0) * unit, size * unit, tags)
-            if price:
-                self.prices[i] = cv.create_text(
-                    x,
-                    y + 10 * unit,
-                    text=taka(price),
-                    font=self.font(max(7, round(9 * unit)), True),
-                    fill="#243643",
-                    tags=tags,
-                )
-            if i % 10 and not close:
-                sx = -1 if i < 20 else 1
-                sy = 1 if i < 10 or i > 30 else -1
-                ax, ay = self.view.point(i, 0.5, 1.0)
-                # Names sit beyond the raised rim, aligned with the outside of each tile.
-                px, py = ax + sx * 13 * unit, ay + sy * (34 * unit) + (7 * unit if sy == 1 else 0)
-                anchor = "e" if sx < 0 else "w"
-                if abs(ax - self.m) > 0.35 * w:
-                    anchor = "center"
-                    px = ax + sx * 8 * unit
-                    px = self.m + sx * min(abs(px - self.m), 0.438 * w)
-                cv.create_text(
-                    px,
-                    py,
-                    text=tile["bn"],
-                    font=self.font(max(8, round(10 * unit)), True),
-                    anchor=anchor,
-                    fill="#e9e1cc",
-                    tags=tags,
-                )
-            if i % 10 == 0:
-                cv.create_text(
-                    x,
-                    y + 23 * unit,
-                    text=tile["bn"],
-                    fill="#213038",
-                    font=self.font(max(8, round(10 * unit)), True),
-                    tags=tags,
+            corner = i % 10 == 0
+            if tile["type"] != "property" and tile.get("motif"):
+                x, y = self.surface(i, 0.42 if corner else 0.16)
+                self.motifs.draw(cv, tile["motif"], x, y, (34 if corner else 19) * unit, tags)
+            cv.create_image(*self.surface(i, 0.77 if corner else 0.49), image=labels[f"name{i}"], tags=tags)
+            if f"price{i}" in labels:
+                self.prices[i] = cv.create_image(
+                    *self.surface(i, MARKER_DEPTH), image=labels[f"price{i}"], tags=tags
                 )
         self.marked = {}
+
+    def surface(self, tile, depth):
+        """Center across the tile, measured from the inner band toward the rim."""
+        x, y = self.view.point(tile, 0.5, depth)
+        return x, y - self.view.width * 0.004
 
     def update(self, state, colors):
         cv, v = self.cv, self.view
@@ -140,10 +121,18 @@ class Table:
             if i in self.prices:
                 cv.itemconfigure(self.prices[i], state="hidden" if owner else "normal")
             if owner:
-                x, y = v.point(i, 0.5, 0.56)
-                y += 7 * unit
-                r = max(4, 6 * unit)
-                cv.create_oval(x - r, y - r, x + r, y + r, fill=owner, outline="#382431", width=2, tags=tags)
+                x, y = self.surface(i, MARKER_DEPTH)
+                r = 5.5 * unit
+                cv.create_oval(
+                    x - r,
+                    y - r,
+                    x + r,
+                    y + r,
+                    fill=owner,
+                    outline="#382431",
+                    width=max(1, round(1.5 * unit)),
+                    tags=tags,
+                )
                 if mortgage:
                     cv.create_line(x - r, y + r, x + r, y - r, fill="#ffffff", width=2, tags=tags)
                     cv.create_line(

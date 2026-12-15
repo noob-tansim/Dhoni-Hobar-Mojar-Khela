@@ -110,7 +110,7 @@ The last command uses five automated players and a spectator. Match outcomes var
 
 ## Development
 
-The angled board uses pre-rendered PNGs and sprite sheets. Rebuild them with `python tools/build_tabletop.py` using Pillow. Rebuild the soundtrack with `python tools/compose_music.py` using NumPy. Neither package is required for play.
+The angled board uses pre-rendered PNGs and sprite sheets. Rebuild them with `python tools/build_tabletop.py` using Pillow, freetype-py and uharfbuzz. Rebuild the soundtrack with `python tools/compose_music.py` using NumPy. These build dependencies are optional for play.
 
 The server reads `data/game_data.json`. Rebuild its workbook with `python tools/make_spreadsheet.py` using openpyxl. To regenerate the coin, dice and tile artwork, run `python tools/build_sprites.py` using Pillow. Use `python tools/build_exe.py` in a Windows virtual environment with PyInstaller to rebuild the two executables. The compiled programs are unsigned.
 

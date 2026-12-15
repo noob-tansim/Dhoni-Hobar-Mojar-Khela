@@ -58,6 +58,17 @@ class DesktopTest(unittest.TestCase):
         for w in (*WIDTHS, CLOSE):
             self.assertEqual(dimensions(f"board-{w}.png"), (round(w * 1.04), round(w * 0.74)))
 
+    def test_projected_labels_at_every_board_scale(self):
+        tiles = json.loads((ROOT / "data/game_data.json").read_text(encoding="utf8"))["tiles"]
+        with ZipFile(ART / "labels.zip") as archive:
+            for width in (*WIDTHS, CLOSE):
+                for tile in tiles:
+                    for kind in ("name", "price"):
+                        if kind == "price" and not (tile.get("price") or tile.get("amount")):
+                            continue
+                        png = archive.read(f"{width}/{kind}{tile['id']}.png")
+                        self.assertEqual(struct.unpack(">II", png[16:24]), (round(width * 0.08),) * 2)
+
     def test_dice_drop_and_settle(self):
         for die in (0, 1):
             poses = [motion.throw_at(ms, die) for ms in range(0, motion.THROW_MS + 1, 10)]
