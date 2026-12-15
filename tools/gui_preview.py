@@ -346,7 +346,8 @@ def sc_tooltip(root, data, args):
     """Hover tooltip: the deed of a square next to the mouse."""
     win = _midgame(root, data, args, animate=False)
     pump(root, 0.6)
-    x0, y0, x1, y1 = cg.tile_rect(26)
+    x1, y1 = win.table.view.point(26)
+    x1 -= win.canvas.canvasx(0)
     win.show_tooltip(26, win.canvas.winfo_rootx() + int(x1), win.canvas.winfo_rooty() + int(y1))
     pump(root, 0.2)
     return [("tooltip", root)]

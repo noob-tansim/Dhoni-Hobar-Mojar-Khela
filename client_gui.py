@@ -1,7 +1,7 @@
 """
 client_gui.py - Tkinter (built into Python) graphical client for ধনী হবার মজার খেলা.
 
-    python client_gui.py                                   (a connect window asks for the details)
+    python client_gui.py                                   (main menu)
     python client_gui.py --host 192.168.0.105 --name Rahim
     python client_gui.py --host 192.168.0.105 --name Guest --spectate --password secret --mute
 
@@ -25,23 +25,34 @@ never calls Tk; it puts messages into self.inbox and the GUI polls that queue ev
 from __future__ import annotations
 
 import argparse
-import zipfile
 import math
 import os
 import queue
-import random
 import re
 import threading
 import time
 import tkinter as tk
+import zipfile
 from tkinter import font as tkfont
 from tkinter import messagebox, ttk
 
 import gui_art as art
-from common import (DEFAULT_PORT, DISCOVERY_PORT, PROTOCOL_VERSION, bn_digits, make_logger,
-                    setup_console_utf8)
-from common import ROOT, action_data
+import menu
+from board_view import WIDTHS
+from common import (
+    DEFAULT_PORT,
+    DISCOVERY_PORT,
+    PROTOCOL_VERSION,
+    ROOT,
+    action_data,
+    bn_digits,
+    load_game_data,
+    make_logger,
+    setup_console_utf8,
+)
 from net_client import NetworkClient, discover_servers
+from soundtrack import Music
+from tabletop import Atlas, Table
 
 try:                                # Windows only; on other systems the game is simply silent
     import winsound
@@ -78,11 +89,8 @@ GOLD_WASH = _mix(PANEL, GOLD, 0.14)          # background of "your move" cards
 RED_WASH = _mix(PANEL, RED, 0.18)
 
 # ----------------------------------------------------------------------------- board geometry
-C, E = 100, 64                      # corner size, edge-square size (pixels at scale 1.0)
-SIZE = 2 * C + 9 * E                # 776 px board at scale 1.0
-BAND = 18                           # colour band thickness
-K = 1.0                             # board scale: fonts, tokens and markers follow it
-OFF = 8                             # board offset inside its canvas (room for the shadow)
+K = 1.0                             # overlay and type scale
+CENTER = 396                        # logical origin shared by overview and zoom
 PAD = 6
 
 WALK_MS = 96                        # six frames per square
@@ -95,12 +103,9 @@ FATAL_CODES = {"BAD_PASSWORD", "GAME_STARTED", "BAD_VERSION", "ROOM_FULL", "SERV
 
 
 def set_board_scale(canvas_size: int):
-    """Fit the board into a square canvas (smaller on 1366x768 laptops, bigger on 1080p)."""
-    global C, E, SIZE, BAND, K, OFF
+    global K, CENTER
     K = min(1.35, (canvas_size - 16) / 776)
-    C, E, BAND = int(100 * K), int(64 * K), max(12, int(18 * K))
-    SIZE = 2 * C + 9 * E
-    OFF = (canvas_size - SIZE) // 2
+    CENTER = canvas_size / 2
 
 
 def fs(points: float, minimum: int = 7) -> int:
@@ -108,81 +113,8 @@ def fs(points: float, minimum: int = 7) -> int:
     return max(minimum, int(round(points * K)))
 
 
-def tile_rect(i: int):
-    """Canvas rectangle of square i (0 = Start, bottom right; counter-clockwise)."""
-    if i == 0:
-        r = (SIZE - C, SIZE - C, SIZE, SIZE)
-    elif i < 10:
-        x1 = SIZE - C - (i - 1) * E
-        r = (x1 - E, SIZE - C, x1, SIZE)
-    elif i == 10:
-        r = (0, SIZE - C, C, SIZE)
-    elif i < 20:
-        y1 = SIZE - C - (i - 11) * E
-        r = (0, y1 - E, C, y1)
-    elif i == 20:
-        r = (0, 0, C, C)
-    elif i < 30:
-        x0 = C + (i - 21) * E
-        r = (x0, 0, x0 + E, C)
-    elif i == 30:
-        r = (SIZE - C, 0, SIZE, C)
-    else:
-        y0 = C + (i - 31) * E
-        r = (SIZE - C, y0, SIZE, y0 + E)
-    return r[0] + OFF, r[1] + OFF, r[2] + OFF, r[3] + OFF
-
-
-def side(i: int) -> str:
-    return "bottom" if i < 10 else "left" if i < 20 else "top" if i < 30 else "right"
-
-
-def inner_rect(i: int):
-    """The part of a square that is not covered by its colour band."""
-    x0, y0, x1, y1 = tile_rect(i)
-    if i % 10 == 0:
-        return x0, y0, x1, y1
-    s = side(i)
-    if s == "bottom":
-        return x0, y0 + BAND, x1, y1
-    if s == "top":
-        return x0, y0, x1, y1 - BAND
-    if s == "left":
-        return x0, y0, x1 - BAND, y1
-    return x0 + BAND, y0, x1, y1
-
-
-def token_radius(count=6) -> int:
-    """Give a lone marker more space and compact groups that share a tile."""
-    if count == 1:
-        return max(10, min(20, round(16*K)))
-    if count == 2:
-        return max(8, min(17, (E-3)//4))
-    return int(max(7, min(14, E / 4 - 1, (C - BAND) / 6 - 1)))
-
-
-def token_centers(i: int, n: int):
-    """Centres for n tokens on square i, fanned out without overlap."""
-    x0, y0, x1, y1 = inner_rect(i)
-    r = token_radius(n)
-    # A single side marker sits over the small landmark, clear of its price.
-    if n == 1 and i % 10 and side(i) in ("left", "right"):
-        return [(x0 + r + 3*K, y1 - r - 3*K)]
-    gap = 2 * r + 1
-    per_row = 2 if side(i) in ("bottom", "top") and i % 10 else 3
-    rows = (n + per_row - 1) // per_row
-    out = []
-    for k in range(n):
-        row, col = divmod(k, per_row)
-        in_row = min(per_row, n - row * per_row)
-        cx = (x0 + x1) / 2 + (col - (in_row - 1) / 2) * gap
-        cy = (y0 + y1) / 2 + (row - (rows - 1) / 2) * gap
-        out.append((cx, cy))
-    return out
-
-
 def mid() -> float:
-    return OFF + SIZE / 2
+    return CENTER
 
 
 STATE_BN = {"lobby": "অপেক্ষমাণ", "playing": "খেলা চলছে", "over": "খেলা শেষ"}
@@ -939,6 +871,10 @@ class GameOverWindow:
             tk.Frame(row, bg=tile_chip(board, t), width=12, height=18).pack(side="left", padx=(0, 8))
             tk.Label(row, text=t["bn"], bg=PANEL2, fg=TEXT, font=disp(11)).pack(side="left")
             tk.Label(row, text=f"— {num(land[i])} বার", bg=PANEL2, fg=MUTED, font=ui(10)).pack(side="left", padx=8)
+        if win.app:
+            home = flat_button(top, "মূল মেনু", win.app.home, GOLD, font=ui(11,True), padx=18,pady=4)
+            set_button(home,True)
+            home.pack(pady=(10,0))
         b = flat_button(top, "বন্ধ করুন", top.destroy, SLATE, font=ui(10), padx=16, pady=4)
         set_button(b, True)
         b.pack(pady=12)
@@ -1056,7 +992,7 @@ class RulesGuide(tk.Frame):
 # ----------------------------------------------------------------------------- the game window
 class GameWindow:
     def __init__(self, root, name, host, port, verbose=False, password=None, spectate=False, mute=False,
-                 net=None, log=None, screen=None, on_back=None, practice_room=None):
+                 net=None, log=None, screen=None, on_back=None, practice_room=None, camera=True, app=None, atlas=None):
         """net:    inject a ready network object instead of opening a socket (tools/gui_preview.py
                    passes a stub that only records what would be sent).
         screen: (width, height) to lay the window out for, e.g. (1366, 768) in the preview tool.
@@ -1073,6 +1009,8 @@ class GameWindow:
         self.welcomed = False
         self.guide = None
         self.practice_room = practice_room
+        self.camera, self.app = camera, app
+        self.atlas = atlas or Atlas(root)
         self.waiting_for_bots = False
         self.new_arrival = False
         self.server_name = ""
@@ -1101,9 +1039,7 @@ class GameWindow:
         self._jobs = {}
         self._ticks = 0
         self._keys: dict[str, object] = {}       # "what was drawn last" per panel, to skip no-op redraws
-        self._tile_cache: dict[int, tuple] = {}
-        self.price_items: dict[int, int] = {}
-        self.price_xy: dict[int, tuple] = {}
+        self.table = None
         self.tok_xy: dict[int, tuple] = {}
         self.token_styles = {}
         # animation state (all driven by after(), never by sleep)
@@ -1117,7 +1053,7 @@ class GameWindow:
         self._toast_job = None
 
         self.ff = setup_theme(root)
-        self.pieces = Pieces(root)
+        self.pieces = app.pieces if app else Pieces(root)
         self.sound = Sound()
         self.sound_on = tk.BooleanVar(master=root, value=not mute)
         self.sound.set_enabled(not mute)
@@ -1156,6 +1092,8 @@ class GameWindow:
                     pass
         self._jobs.clear()
         self.sound.stop()
+        self.root.unbind_all("<MouseWheel>")
+        self.root.unbind("<Escape>")
 
     # ---------------------------------------------------------------- layout
     def _fit_to_screen(self, screen):
@@ -1167,11 +1105,13 @@ class GameWindow:
             sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
             wx, wy, ww, wh = wa if wa else (0, 0, sw, sh - 48)
         client_h = max(520, wh - 44)                                   # minus title bar and borders
-        canvas = max(470, min(1060, client_h - 2 * PAD, ww - 540))
+        canvas = min(1060, client_h - 2 * PAD)
+        self.board_width = max((w for w in WIDTHS if w*1.04 <= ww-500 and w*.74 <= canvas), default=600)
+        self.table_width = round(self.board_width*1.04)
         set_board_scale(canvas)
         self.canvas_size = canvas
-        client_w = min(ww - 16, canvas + 3 * PAD + 820)
-        self.side_w = max(460, client_w - canvas - 3 * PAD)
+        client_w = min(ww - 16, self.table_width + 3 * PAD + 720)
+        self.side_w = max(460, client_w - self.table_width - 3 * PAD)
         x = wx + max(0, (ww - client_w - 16) // 2)
         self.root.geometry(f"{client_w}x{client_h}+{x}+{wy}")
         self.root.minsize(client_w, client_h)
@@ -1181,12 +1121,17 @@ class GameWindow:
         r.configure(bg=BG)
         r.grid_rowconfigure(0, weight=1)
         r.grid_columnconfigure(1, weight=1)
-        self.canvas = tk.Canvas(r, width=self.canvas_size, height=self.canvas_size, bg=BG, highlightthickness=0)
+        left = round(mid() - self.table_width/2)
+        self.canvas = tk.Canvas(r, width=self.table_width, height=self.canvas_size, bg=BG, highlightthickness=0,
+                                scrollregion=(left, 0, left+self.table_width, self.canvas_size))
+        self.canvas.xview_moveto(0)
         self.canvas.grid(row=0, column=0, padx=PAD, pady=PAD, sticky="n")
         self.canvas.bind("<Button-1>", self.on_click)
         self.canvas.bind("<Motion>", self.on_motion)
         self.canvas.bind("<Leave>", self.leave_board)
+        self.root.bind("<Escape>", self.escape)
         self._draw_table()
+        self.table = Table(self.canvas, self.board_width, mid(), self.atlas, self.pieces, ui)
 
         side_panel = self.sidebar = tk.Frame(r, bg=PANEL, padx=8, pady=6)
         side_panel.grid(row=0, column=1, sticky="nsew", padx=(0, PAD), pady=PAD)
@@ -1197,14 +1142,14 @@ class GameWindow:
         self.status = tk.Label(top, text="", bg=PANEL, fg=MUTED, font=ui(10), anchor="w")
         self.status.config(font=ui(11, True), width=1)
         self.status.pack(side="left", fill="x", expand=True)
-        for text, action in (("নিয়ম", self.show_rules), ("খেলা ছাড়ুন", self.resign)):
+        items = [("নিয়ম", self.show_rules)]
+        items.insert(0,("মেনু",self.options))
+        for text, action in items:
             btn = flat_button(top, text, action, PANEL2, font=ui(10, True), padx=10, pady=3)
             set_button(btn, True)
             btn.pack(side="right", padx=(6, 0))
-            if text == "খেলা ছাড়ুন":
-                self.leave_btn = btn
         tk.Checkbutton(top, text="শব্দ", variable=self.sound_on, bg=PANEL, fg=TEXT, selectcolor=FIELD,
-                       command=lambda: self.sound.set_enabled(self.sound_on.get()),
+                       command=self.toggle_effects,
                        activebackground=PANEL, activeforeground=GOLD, font=ui(10)).pack(side="right")
         self._update_status_label()
 
@@ -1361,22 +1306,25 @@ class GameWindow:
 
     # ---------------------------------------------------------------- the static table (drawn once)
     def _draw_table(self):
-        """The board on the night table with a two-layer offset shadow; drawn once at start-up."""
         cv = self.canvas
-        x0, y0, x1, y1 = OFF, OFF, OFF + SIZE, OFF + SIZE
-        cv.create_rectangle(x0 + 6, y0 + 6, x1 + 6, y1 + 6, fill=mix(BG, INK, 0.55), outline="")
-        cv.create_rectangle(x0 + 3, y0 + 3, x1 + 3, y1 + 3, fill=mix(BG, INK, 0.25), outline="")
-        cv.create_rectangle(x0, y0, x1, y1, fill=PAPER, outline=GOLD, width=2, tags=("static",))
-        cv.create_text(mid(), mid(), text="সার্ভারের সাথে যুক্ত হচ্ছে…", fill=INK, font=ui(fs(13)),
-                       tags=("waiting",))
+        m, w, h = mid(), self.table_width, self.canvas_size
+        for j in range(80):
+            cv.create_rectangle(m-w/2, h*j/80, m+w/2, h*(j+1)/80+1,
+                                fill=mix("#163942", "#06171e", j/80), outline="")
+        for x, sx in [(m-w/2+6, 1),(m+w/2-6, -1)]:
+            for y, sy in [(6,1),(h-6,-1)]:
+                cv.create_line(x,y+sy*82,x,y,x+sx*115,y,fill="#846838",width=2)
+                cv.create_line(x,y+sy*26,x+sx*26,y,fill="#ddad52",width=2)
+        cv.create_image(m,m-42,image=self.atlas.get(0,98),tags="waiting")
+        cv.create_text(m,m+42,text="খেলার বোর্ড তৈরি হচ্ছে…",fill=GOLD,font=ui(15,True),tags="waiting")
 
     def draw_board(self):
-        """All static board art, drawn once after WELCOME (tiles, names, motifs, prices, felt, decks)."""
         cv = self.canvas
-        cv.delete("static", "waiting", "dyn", "tok", "dice", "center", "hl", "ov", "toast", "fair", "cardpop")
-        self._tile_cache.clear()
+        self._finish_animation(snap=False)
+        self._stop_tumble()
+        cv.delete("waiting", "center", "dice", "ov", "toast", "fair", "cardpop", "landing")
         self._keys.clear()
-        for job in (self._toast_job, self._jobs.pop("card", None)):
+        for job in (self._toast_job, self._jobs.pop("card", None), self._jobs.pop("warm",None)):
             if job is not None:
                 self.root.after_cancel(job)
         self._toast_job = None
@@ -1384,15 +1332,20 @@ class GameWindow:
         self._fair_badge = None
         self.tok_xy.clear()
         self.token_styles.clear()
-        self.price_items.clear()
-        self.price_xy.clear()
-        x0, y0 = OFF, OFF
-        cv.create_rectangle(x0, y0, x0 + SIZE, y0 + SIZE, fill=PAPER, outline=INK, width=2, tags=("static",))
-        for t in self.board["tiles"]:
-            self._draw_tile(t)
-        self._draw_felt()
-        cv.create_rectangle(x0, y0, x0 + SIZE, y0 + SIZE, fill="", outline=INK, width=2, tags=("static",))
-        cv.tag_raise("dyn")
+        self.table.paint(self.board)
+        m, u, w = mid(), self.board_width/1000, self.table_width
+        def label(x,y,pts,color,anchor="center",bold=False,tags=("center",)):
+            return cv.create_text(x,y,anchor=anchor,fill=color,font=ui(pts,bold),tags=tags)
+        self.c_turn = label(m-w/2+26, 30, fs(14), GOLD_HI, "w", True)
+        self.c_foot = label(m-w/2+26, 55, fs(10), MUTED, "w")
+        self.c_timer = label(m+w/2-23, 30, fs(12), GOLD_HI, "e", True)
+        self.c_bank = label(m+w/2-24, self.canvas_size-28, fs(10), PAPER, "e", True)
+        self.c_sub = label(m, m+95*u, fs(12), PAPER, bold=True, tags=("center","overview"))
+        cv.itemconfigure(self.c_sub,width=380*u,justify="center")
+        self.tile_caption = label(m-w/2+24, self.canvas_size-29, fs(12), GOLD_HI,"w",True)
+        cv.itemconfigure(self.tile_caption,text="ঘরে ক্লিক করে দলিল দেখুন")
+        cv.create_text(m,m-21*u,text="ধনী হবার মজার খেলা",font=disp(fs(19)),fill=GOLD_HI,
+                       tags=("center","overview"))
         self._start_font_warmup()
 
     def _start_font_warmup(self):
@@ -1436,106 +1389,6 @@ class GameWindow:
         self._warm_jobs.pop(0)()
         self._jobs["warm"] = self.root.after(15, self._warm_step)
 
-    def _draw_tile(self, t):
-        """Draw a tile name, motif, price and group colour."""
-        cv = self.canvas
-        i = t["id"]
-        x0, y0, x1, y1 = tile_rect(i)
-        if i % 10 == 0:
-            self._draw_corner(t, x0, y0, x1, y1)
-            return
-        cv.create_rectangle(x0, y0, x1, y1, fill=PAPER, outline=PAPER_EDGE, width=1, tags=("static",))
-        st = side(i)
-        if t["type"] == "property":
-            color = art.group_color(t["group"], self.board["groups"])
-            band = {"bottom": (x0, y0, x1, y0 + BAND), "top": (x0, y1 - BAND, x1, y1),
-                    "left": (x1 - BAND, y0, x1, y1), "right": (x0, y0, x0 + BAND, y1)}[st]
-            cv.create_rectangle(*band, fill=color, outline=INK, width=1, tags=("static",))
-        tx0, ty0, tx1, ty1 = inner_rect(i)
-        cx = (tx0 + tx1) / 2
-        motif = t.get("motif")
-        name = cv.create_text(cx, ty0 + 3 * K, text=t["bn"], anchor="n", width=(tx1 - tx0) - 2, justify="center",
-                              fill=INK, font=disp(fs(9)), tags=("static",))
-        nb = cv.bbox(name)
-        price = taka(t["price"]) if "price" in t else (taka(t["amount"]) if t.get("amount") else "")
-        if st in ("bottom", "top"):
-            ms = min(22*K, ty1 - nb[3] - 23*K)
-            if motif and ms >= 9:
-                self.pieces.draw(cv, motif, cx, (nb[3] + ty1 - 21*K)/2, ms, "static")
-            py, px, anchor = ty1 - 2 * K, cx, "s"
-        else:                                           # side squares are wide and short: motif beside price
-            ms = min(15 * K, (ty1 - nb[3]) - 2)
-            py = ty1 - 3 * K
-            if motif and ms >= 9:
-                self.pieces.draw(cv, motif, tx0 + 4*K + ms/2, py - ms/2, ms, "static")
-                px, anchor = (tx0 + tx1) / 2 + ms / 2 + 2, "s"
-            else:
-                px, anchor = cx, "s"
-        if price:
-            item = cv.create_text(px, py, text=price, anchor=anchor, fill=INK_SOFT, font=ui(fs(8.5), True),
-                                  tags=("static",))
-            if "price" in t:
-                self.price_items[i] = item
-                bb = cv.bbox(item)
-                self.price_xy[i] = ((bb[0] + bb[2]) / 2, (bb[1] + bb[3]) / 2)
-
-    def _draw_corner(self, t, x0, y0, x1, y1):
-        """Corner squares: the name and one large motif (ink on paper)."""
-        cv = self.canvas
-        cx = (x0 + x1) / 2
-        cv.create_rectangle(x0, y0, x1, y1, fill=PAPER, outline=PAPER_EDGE, width=1, tags=("static",))
-        cv.create_text(cx, y0 + 5 * K, text=t["bn"], anchor="n", width=C - 8, justify="center", fill=INK,
-                       font=disp(fs(10)), tags=("static",))
-        kind = t["type"]
-        foot = {"go": f"পান {taka(self.board['rules'].get('go_salary', 200))}", "jail": "শুধু দেখতে আসা"}.get(kind, "")
-        if foot:
-            cv.create_text(cx, y1 - 5 * K, text=foot, anchor="s", fill=INK_SOFT, font=ui(fs(7.5), kind == "go"),
-                           tags=("static",))
-        if t.get("motif"):
-            self.pieces.draw(cv, t["motif"], cx, (y0+y1)/2 + 3*K, 38*K, "static")
-
-    def _draw_felt(self):
-        """The riverfront, decks and live turn summary."""
-        cv = self.canvas
-        m = mid()
-        a, b = OFF + C, OFF + SIZE - C
-        river(cv, m, m, b - a)
-        cv.create_rectangle(a, a, b, b, outline=FELT_DARK, width=2, tags="static")
-        cv.create_rectangle(a + 6, a + 6, b - 6, b - 6, outline=mix(GOLD, FELT, .38), tags="static")
-        ornament(cv, m, m - 251*K, 72*K)
-        cv.create_text(m, m - 211*K, text="ধনী হবার মজার খেলা", font=disp(fs(26)),
-                       fill=PAPER, tags="static")
-        self.deck_xy = {}
-        for dx, deck in ((-222, "chance"), (222, "community")):
-            cx, cy = m + dx*K, m - 214*K
-            self.deck_xy[deck] = (cx, cy)
-            self._deck(cv, deck, cx, cy, 58*K, 76*K, 0)
-        # Leave the lower part of the illustration unobstructed.
-        w = SIZE - 2*C - 48*K
-        def line(dy, pts, color, bold=False):
-            return cv.create_text(m, m + dy*K, text="", font=ui(fs(pts), bold), fill=color,
-                                  width=w, justify="center", tags="center")
-        self.c_turn = line(-160, 16, GOLD_HI, True)
-        self.c_sub = line(15, 12, PAPER)
-        self.c_timer = line(48, 12, GOLD_HI, True)
-        cv.create_rectangle(a + 7, b - 43*K, b - 7, b - 7, fill=FELT_DARK, outline="", tags="static")
-        self.c_bank = line(263, 10.5, PAPER, True)
-        self.c_foot = line(-126, 9.5, MUTED)
-
-    def _deck(self, cv, deck, cx, cy, w, h, deg):
-        """A small stack of face-down cards on the felt (gui_art.draw_card_back on top)."""
-        for k in (2, 1):
-            art.rounded_rect(cv, cx - w / 2 + 4 * k, cy - h / 2 - 3 * k, cx + w / 2 + 4 * k, cy + h / 2 - 3 * k,
-                             art.RADIUS_CARD, fill=PAPER_EDGE, outline=INK, width=1, tags=("static",))
-        ink = "#9c3940" if deck == "chance" else "#254485"
-        for inset, color in ((0, PAPER), (3, ink)):
-            art.rounded_rect(cv, cx-w/2+inset, cy-h/2+inset, cx+w/2-inset, cy+h/2-inset,
-                             6, fill=color, outline="", tags="static")
-        cv.create_rectangle(cx-w/2+6, cy-h/2+6, cx+w/2-6, cy+h/2-6, outline=GOLD_HI, tags="static")
-        cv.create_oval(cx-w*.27,cy-w*.27,cx+w*.27,cy+w*.27,fill=PAPER,outline="",tags="static")
-        self.pieces.draw(cv, "question" if deck=="chance" else "chest",cx,cy,w*.36,"static")
-
-    # ---------------------------------------------------------------- network -> UI (main thread)
     def poll(self):
         if not self.alive:
             return
@@ -1593,6 +1446,9 @@ class GameWindow:
         self.conn_text, self.conn_level = text, "error"
         self._update_status_label()
         if self.welcomed or not self.on_back:
+            return
+        if self.app:
+            self.on_back(text)
             return
         self.shutdown()
         threading.Thread(target=self.net.close, daemon=True).start()
@@ -1745,7 +1601,10 @@ class GameWindow:
         # Open once, after WELCOME and the first complete snapshot. A reconnect
         # or a spectator watching an active game must never cover the board.
         if self.new_arrival and not self.spectator and d["state"] == "lobby":
-            self.show_rules()
+            if self.app and not self.app.prefs["tutorial"]:
+                self.guide_closed()
+            else:
+                self.show_rules()
         self.new_arrival = False
         if self.guide and d["state"] != self.guide.opened_in:
             self.guide.close()
@@ -1795,10 +1654,9 @@ class GameWindow:
         t0 = time.perf_counter()
         s = self.state
         if s and self.board:
-            self._update_tiles(s)
-            self._update_highlights(s)
+            self.table.update(s, self.token_colors())
             self._update_center(s)
-            if not self.anim_queue:
+            if not self.anim_pos:
                 self._place_tokens()
             if self._tumble_faces is None:
                 self._draw_dice()
@@ -1889,6 +1747,81 @@ class GameWindow:
                 break
             self.net.send(*request)
 
+    def escape(self, event):
+        if not event.widget.winfo_exists() or event.widget.winfo_toplevel() != self.root or self.guide:
+            return
+        if self.animating():
+            self._stop_tumble()
+            self._finish_animation()
+        else:
+            self.options()
+
+    def toggle_effects(self):
+        self.sound.set_enabled(self.sound_on.get())
+        if self.app:
+            self.app.change("effects", self.sound_on.get())
+
+    def options(self):
+        existing = getattr(self, "options_window", None)
+        if existing and existing.winfo_exists():
+            existing.lift()
+            return
+        top = self.options_window = tk.Toplevel(self.root, bg=BG, padx=24, pady=18)
+        top.title("খেলার মেনু")
+        top.transient(self.root)
+        top.resizable(False, False)
+        top.bind("<Escape>", lambda e: top.destroy())
+        tk.Label(top, bg=BG, fg=GOLD, text="খেলার মেনু", font=disp(20)).pack(pady=6)
+        tk.Label(top, bg=BG, fg=MUTED, text="মেনু খোলা থাকলেও খেলার সময় চলবে", font=ui(11)).pack()
+
+        def toggle(key, value):
+            if self.app:
+                self.app.change(key, value)
+            if key == "camera":
+                self.camera = value
+                if not value:
+                    self._finish_animation()
+
+        for key, title in [("music", "আবহসংগীত"), ("camera", "স্বয়ংক্রিয় ক্লোজ-আপ")]:
+            if not self.app and key == "music":
+                continue
+            var = tk.BooleanVar(top, self.app.prefs[key] if self.app else self.camera)
+            tk.Checkbutton(
+                top,
+                text=title,
+                variable=var,
+                command=lambda k=key, v=var: toggle(k, v.get()),
+                bg=BG,
+                fg=TEXT,
+                selectcolor=PANEL2,
+                activebackground=BG,
+                activeforeground=GOLD,
+                font=ui(12),
+            ).pack(anchor="w", pady=5)
+
+        def home():
+            if self.state and self.state["state"] == "playing" and not self.spectator:
+                warning = "এই স্থানীয় খেলা শেষ হয়ে যাবে।" if self.practice_room else "সার্ভারের সঙ্গে সংযোগ বিচ্ছিন্ন হবে।"
+                if not messagebox.askyesno("মূল মেনু", warning + " ফিরে যাবেন?", parent=top):
+                    return
+            self.app.home()
+
+        def action(text, cmd, color):
+            button = flat_button(top, text, cmd, color, font=ui(12, True), pady=6)
+            set_button(button, True)
+            button.pack(fill="x", pady=4)
+
+        action("খেলায় ফিরুন", top.destroy, GOLD)
+        if self.app:
+            action("মূল মেনু", home, PANEL2)
+        if self.me() and not self.me()["bankrupt"] and self.state["state"] == "playing":
+            action("হার মেনে নিন", lambda: (top.destroy(), self.resign()), RED_WASH)
+        top.update_idletasks()
+        x = self.root.winfo_rootx() + (self.root.winfo_width() - top.winfo_reqwidth()) // 2
+        y = self.root.winfo_rooty() + (self.root.winfo_height() - top.winfo_reqheight()) // 2
+        top.geometry(f"+{x}+{y}")
+        top.focus_set()
+
     def resign(self):
         if self.me() and self.state["state"] == "playing" and not self.me()["bankrupt"]:
             self.send_cmd("BANKRUPT")
@@ -1910,7 +1843,7 @@ class GameWindow:
         room = self.practice_room
         if room and self.state["state"] == "lobby" and not self.waiting_for_bots and not room.bots:
             self.waiting_for_bots = True
-            for bot in [n for n in ("মেঘ", "তৃষা", "রাফি") if n != self.name][:2]:
+            for bot in [n for n in ("মেঘ", "তৃষা", "রাফি", "নীলা", "তানিম", "মায়া") if n != self.name][:room.players-1]:
                 room.add_bot(bot)
 
     def send_chat(self):
@@ -1951,6 +1884,9 @@ class GameWindow:
         return self.trade_dialog
 
     def quit(self):
+        if self.app:
+            self.app.exit()
+            return
         self.shutdown()
         threading.Thread(target=self.net.close, daemon=True).start()
         self.root.after(300, self.root.destroy)
@@ -2012,91 +1948,6 @@ class GameWindow:
     def token_colors(self):
         return {p["id"]: self.board["tokens"][p["token"]]["color"] for p in (self.state or {}).get("players", [])}
 
-    def _update_tiles(self, s):
-        """Redraw markers ONLY for squares whose owner/houses/mortgage changed (tag d<i>)."""
-        names = {p["id"]: (p["name"], self.board["tokens"][p["token"]]["color"]) for p in s.get("players", [])}
-        tiles = s.get("tiles", {})
-        seen = set()
-        for key, info in tiles.items():
-            i = int(key)
-            seen.add(i)
-            owner = info.get("owner")
-            sig = (owner, info.get("houses", 0), bool(info.get("mortgaged")), names.get(owner))
-            if self._tile_cache.get(i) != sig:
-                self._tile_cache[i] = sig
-                self._draw_tile_markers(i, sig)
-        for i in [i for i in self._tile_cache if i not in seen]:       # back to the bank
-            del self._tile_cache[i]
-            self.canvas.delete(f"d{i}")
-            if i in self.price_items:
-                self.canvas.itemconfigure(self.price_items[i], state="normal")
-        self.canvas.tag_raise("tok")
-
-    def _draw_tile_markers(self, i, sig):
-        """Owner coin (in place of the price), houses/hotel on the band, and the বন্ধক stamp."""
-        cv = self.canvas
-        owner, h, mortgaged, who = sig
-        tag = ("dyn", f"d{i}")
-        cv.delete(f"d{i}")
-        x0, y0, x1, y1 = tile_rect(i)
-        ix0, iy0, ix1, iy1 = inner_rect(i)
-        st = side(i)
-        price = self.price_items.get(i)
-        if price is not None:                                       # the owner coin replaces the price
-            cv.itemconfigure(price, state="hidden" if owner is not None else "normal")
-        if owner is not None and who and i in self.price_xy:
-            r = max(5, int(6 * K))
-            self._owner_mark(cv, who, *self.price_xy[i], r, tag)
-        if mortgaged:
-            cv.create_rectangle(ix0 + 2, iy1 - 19*K, ix1 - 2, iy1 - 1, fill="#9c3033", outline="", tags=tag)
-            cv.create_text((ix0+ix1)/2, iy1-10*K, text="বন্ধক", fill=PAPER, font=ui(fs(8), True), tags=tag)
-        if h:
-            bx0, by0, bx1, by1 = {"bottom": (x0, y0, x1, y0 + BAND), "top": (x0, y1 - BAND, x1, y1),
-                                  "left": (x1 - BAND, y0, x1, y1), "right": (x0, y0, x0 + BAND, y1)}[st]
-            cx, cy = (bx0 + bx1) / 2, (by0 + by1) / 2
-            hs = BAND * 0.8
-            horiz = st in ("bottom", "top")
-            if h == 5:
-                self._hotel_art(cv, cx, cy, hs, tag)
-            else:
-                step = hs + 1
-                for k in range(h):
-                    off = (k - (h - 1) / 2) * step
-                    self._house_art(cv, cx + off if horiz else cx, cy if horiz else cy + off, hs, tag)
-
-    def _owner_mark(self, cv, who, cx, cy, r, tag):
-        """The owner's colour as a small disc with an ink hairline (a full coin is too busy at 12 px)."""
-        _name, color = who
-        cv.create_oval(cx - r, cy - r, cx + r, cy + r, fill=color, outline=INK, width=1.5, tags=tag)
-
-    def _stamp(self, cv, cx, cy, size, tag):
-        """The mortgage mark on a board square: gui_art's red double-ring বন্ধক stamp."""
-        art.draw_stamp(cv, "বন্ধক", cx, cy, max(11, size * 0.33), 16, RED, FONTS, tag)
-
-    def _house_art(self, cv, cx, cy, size, tag):
-        art.draw_house(cv, cx - size / 2, cy - size / 2, size, tag)
-
-    def _hotel_art(self, cv, cx, cy, size, tag):
-        art.draw_hotel(cv, cx - art.HOTEL_RATIO * size / 2, cy - size / 2, size, tag)
-
-    def _update_highlights(self, s):
-        cv = self.canvas
-        marks = []
-        a = s.get("auction")
-        if a and isinstance(a.get("tile"), int):
-            marks.append((a["tile"], GOLD, 4))
-        elif s.get("phase") == "buy" and isinstance(s.get("pending_buy"), int):
-            marks.append((s["pending_buy"], GOLD if s.get("current") == self.my_id else PAPER_EDGE, 3))
-        key = tuple(marks)
-        if self._keys.get("hl") == key:
-            return
-        self._keys["hl"] = key
-        cv.delete("hl")
-        for i, color, width in marks:
-            x0, y0, x1, y1 = tile_rect(i)
-            cv.create_rectangle(x0 + 2, y0 + 2, x1 - 2, y1 - 2, outline=color, width=width, tags="hl")
-        cv.tag_raise("tok")
-
     def _center_lines(self, s):
         if s.get("state") == "lobby":
             return (f"অপেক্ষা: {bn_digits(len(s['players']))} জন যুক্ত হয়েছেন",
@@ -2146,19 +1997,27 @@ class GameWindow:
 
     # ---------------------------------------------------------------- tokens
     def _coin(self, cv, p, cx, cy, r, tags, dim=False):
-        prefix = "dim" if dim else "coin"
+        if not dim:
+            return [cv.create_image(cx,cy,image=self.atlas.get(p["token"],r*2.25),tags=tags)]
+        prefix = "dim"
         return [self.pieces.draw(cv, f"{prefix}{p['token']}", cx, cy, r*2, tags)]
 
     def _ensure_token(self, p, count, current):
         pid = p["id"]
-        prefix = "active" if current else "coin"
-        style = (f"{prefix}{p['token']}", 2*token_radius(count))
+        size = self.table.view.width * (.051 if count == 1 else .029 if count == 2 else .022 if count < 5 else .016)
+        image = self.atlas.get(p["token"],size)
+        style = (image, current)
         if self.token_styles.get(pid) == style:
             return
         self.token_styles[pid] = style
+        cv, tag = self.canvas, f"p{pid}"
         x, y = self.tok_xy.setdefault(pid, (0.0, 0.0))
-        self.canvas.delete(f"p{pid}")
-        self.pieces.draw(self.canvas, style[0], x, y, style[1], ("tok", f"p{pid}"))
+        cv.delete(tag)
+        r = image.width()/2
+        cv.create_oval(x-r*.88, y-r*.3, x+r*.96, y+r*.32, fill="#573929",
+                       outline=GOLD if current else "#553c37", width=2, tags=("world","tok",tag))
+        cv.create_image(x, y-r*.64, image=image, tags=("world","tok",tag,f"figure{pid}"))
+        cv.move(tag, *self.table.offset)
 
     def _targets(self):
         """Where each token should stand now (walking tokens use their animated square)."""
@@ -2169,7 +2028,7 @@ class GameWindow:
                 by_tile.setdefault(self.anim_pos.get(p["id"], p["pos"]), []).append(p["id"])
         out = {}
         for i, pids in by_tile.items():
-            for (cx, cy), pid in zip(token_centers(i, len(pids)), sorted(pids)):
+            for (cx, cy), pid in zip(self.table.view.occupants(i, len(pids)), sorted(pids)):
                 out[pid] = (cx, cy)
         return out
 
@@ -2195,14 +2054,34 @@ class GameWindow:
             cv.delete(f"p{pid}")
             del self.tok_xy[pid]
             del self.token_styles[pid]
-        for pid, (x, y) in self._targets().items():
+        for pid, (x, y) in sorted(self._targets().items(), key=lambda pair: pair[1][1]):
             self._move_token(pid, x, y)
-        cv.tag_raise("tok")
+            cv.tag_raise(f"p{pid}")
+        self._raise_overlays()
+
+    def _camera_view(self, close):
+        if self.table.close == close:
+            return
+        self.leave_board(None)
+        self.table.paint(self.board, close)
+        self.tok_xy.clear()
+        self.token_styles.clear()
+        self.table.update(self.state, self.token_colors())
+        self._place_tokens()
+        cv = self.canvas
+        cv.delete("landing")
+        for tag in ("overview", "fair", "dice"):
+            cv.itemconfigure(tag, state="hidden" if close else "normal")
+        cv.tag_raise("dice")
+        cv.tag_raise("fair")
+        self._raise_overlays()
 
     # ---------------------------------------------------------------- animation (after() only)
     def _start_animation(self, moves, dice):
         """Tumble the dice, then walk tokens square by square with a small hop."""
         self._finish_animation(snap=False)            # a new batch replaces any running animation
+        if self.state and not self.tok_xy:
+            self._place_tokens()
         if dice:
             self._start_tumble(dice)
         steps = []
@@ -2228,6 +2107,12 @@ class GameWindow:
             self._finish_animation()
             return
         pid, path = self.anim_queue[0]
+        if self.camera and not self.table.close and not self.state.get("auction"):
+            self._camera_view(True)
+        if self.table.close:
+            self._ensure_token(self.player(pid), 1, True)
+        self.canvas.tag_raise(f"p{pid}")
+        self._raise_overlays()
         jump = len(path) == 1 and self.anim_pos.get(pid) is not None and \
             (path[0] - self.anim_pos[pid]) % 40 != 1
         self.anim_pos[pid] = path.pop(0)
@@ -2237,6 +2122,7 @@ class GameWindow:
         end = self._targets()
         frames = 12 if jump else max(3, WALK_MS // FRAME_MS)
         hop = (26 if jump else 9) * K
+        self._lift = 0
         self._step_start = time.monotonic()
         self._tween(pid, start, end, frames, hop, 1)
 
@@ -2250,14 +2136,21 @@ class GameWindow:
             if pid not in self.tok_xy:
                 continue
             sx, sy = start.get(pid, (ex, ey))
-            y = sy + (ey - sy) * ease - (hop * math.sin(math.pi * t) if pid == walker else 0)
-            self._move_token(pid, sx + (ex - sx) * ease, y)
+            x, y = sx + (ex-sx)*ease, sy + (ey-sy)*ease
+            self._move_token(pid, x, y)
+            if pid == walker:
+                lift = -hop * math.sin(math.pi*t)
+                self.canvas.move(f"figure{pid}",0,lift-self._lift)
+                self._lift = lift
+                if self.table.close:
+                    self.table.follow(x, y, self.board["tiles"][self.anim_pos[pid]])
+                    self._raise_overlays()
         if k < frames:
             self._anim_job = self.root.after(FRAME_MS, self._tween, walker, start, end, frames, hop, k + 1)
         elif self.anim_queue:
             self._anim_job = self.root.after(FRAME_MS, self._anim_next_square)
         else:                                         # walked to the end: hand over to STATE positions
-            self._anim_job = self.root.after(30, self._finish_animation)
+            self._anim_job = self.root.after(380 if self.table.close else 30, self._finish_animation)
 
     def _finish_animation(self, snap=True):
         if self._anim_job is not None:
@@ -2265,6 +2158,11 @@ class GameWindow:
             self._anim_job = None
         busy = bool(self.anim_pos or self.anim_queue)
         self.anim_queue, self.anim_pos = [], {}
+        if self.table and self.table.close:
+            self._camera_view(False)
+        elif busy:
+            # A cancelled hop can leave the icon above its shadow.
+            self.token_styles.clear()
         if busy and snap and self.state:
             self._place_tokens()
         elif busy:
@@ -2286,11 +2184,16 @@ class GameWindow:
             self._keys.pop("dice", None)
             self._draw_dice(self._final_dice)
             self._draw_fair_badge()
+            if self.table.close:
+                self.canvas.itemconfigure("dice",state="hidden")
+                self.canvas.itemconfigure("fair",state="hidden")
             return
-        self._tumble_faces = [(random.randint(1, 6), random.uniform(-7, 7) * K, random.uniform(-9, 3) * K)
-                              for _ in range(2)]
+        t = 1-(self._tumble_end-time.monotonic())*1000/TUMBLE_MS
+        frame = int(max(0,t)*24)%24
+        self._tumble_faces = [(frame, -12*(1-t), -36*math.sin(t*math.pi)),
+                              ((32-frame)%24, 12*(1-t), -25*math.sin(t*math.pi))]
         self._draw_dice()
-        self._tumble_job = self.root.after(50, self._tumble_step)
+        self._tumble_job = self.root.after(18,self._tumble_step)
 
     def _stop_tumble(self):
         if self._tumble_job is not None:
@@ -2302,7 +2205,7 @@ class GameWindow:
             self._draw_fair_badge()
 
     def _draw_dice(self, faces=None):
-        """Two ivory dice (gui_art.draw_dice) above the centre texts; a gold rule under a double."""
+        """Use the baked rotation frames until the server result settles."""
         cv = self.canvas
         tumbling = self._tumble_faces
         if faces is None and not tumbling and self.state:
@@ -2315,15 +2218,18 @@ class GameWindow:
         if not tumbling and (not faces or len(faces) != 2):
             return
         dice = tumbling or [(v, 0.0, 0.0) for v in faces]
-        d, gap = 52 * K, 17 * K
+        u = self.board_width / 1000
+        large = self.camera and self.board_width>=800
+        d = (144 if large else 76) if tumbling else 64*u
+        cv.itemconfigure("overview",state="hidden" if tumbling or self.table.close else "normal")
+        gap = 8*u
         m = mid()
-        y = m - 85 * K + d / 2
+        y = m + 33*u
         for k, (v, jx, jy) in enumerate(dice):
-            self.pieces.draw(cv, f"die{v}", m + (k - .5)*(d+gap) + jx, y+jy, d, "dice")
+            img = self.atlas.rolling(v,large) if tumbling else self.atlas.get(v+5,d)
+            cv.create_image(m + (k-.5)*(d+gap) + jx, y+jy, image=img, tags="dice")
         if not tumbling and faces[0] == faces[1]:
-            cv.create_line(m - d - gap / 2, y + d / 2 + 9 * K, m + d + gap / 2, y + d / 2 + 9 * K, fill=GOLD,
-                           width=2, tags="dice")
-            cv.create_text(m, y + d / 2 + 20 * K, text="জোড়া", fill=GOLD_HI, font=ui(fs(9), True), tags="dice")
+            cv.create_text(m-115*u,y,text="জোড়া",fill=GOLD_HI,font=ui(fs(11),True),tags="dice")
         self._raise_overlays()
 
     def _draw_fair_badge(self):
@@ -2334,7 +2240,7 @@ class GameWindow:
         if ok is None:
             return
         m = mid()
-        x, y = m + 86 * K, m - 59 * K
+        x, y = m + .09*self.board_width, m + .033*self.board_width
         ic = 10 * K                                      # icon box, drawn with 2 px lines (no emoji)
         t = cv.create_text(x + ic + 6, y, text="ন্যায্য" if ok else "যাচাই ব্যর্থ", anchor="w", fill=TEXT,
                            font=ui(fs(9), True), tags="fair")
@@ -2458,15 +2364,15 @@ class GameWindow:
         text, kind = self._toast_q.pop(0)
         cv, m = self.canvas, mid()
         border = {"mine": GOLD, "good": GREEN, "bad": RED}.get(kind, MUTED)
-        y = m - 126 * K
-        t = cv.create_text(m, y + 14, text=text, fill=TEXT, width=470 * K, justify="center",
+        y = 45
+        t = cv.create_text(m, y + 14, text=text, fill=TEXT, width=.39*self.table_width, justify="center",
                            font=ui(fs(10.5), True), tags="toast")
         x0, y0, x1, y1 = cv.bbox(t)
         box = art.rounded_rect(cv, x0 - 12, y0 - 6, x1 + 12, y1 + 6, 6, fill=FELT_DARK, outline=border, width=2,
                          tags="toast")
         cv.tag_raise(t)
         hold = TOAST_MS if not self._toast_q else 1100      # hurry when more are waiting
-        cv.itemconfigure(self.c_foot, state="hidden")
+        cv.itemconfigure(self.c_foot, state="normal")
         self._toast_anim(box, t, border, 0, hold)
 
     def _toast_anim(self, box, t, border, k, hold):
@@ -2487,6 +2393,9 @@ class GameWindow:
 
     # ---------------------------------------------------------------- overlays (auction, winner)
     def _raise_overlays(self):
+        self.canvas.tag_raise("landing")
+        self.canvas.tag_raise("center")
+        self.canvas.tag_raise("cardpop")
         self.canvas.tag_raise("toast")
         self.canvas.tag_raise("ov")
 
@@ -3039,14 +2948,12 @@ class GameWindow:
 
     # ---------------------------------------------------------------- mouse: hover tooltip, click menu
     def tile_at(self, x, y):
-        for i in range(40):
-            x0, y0, x1, y1 = tile_rect(i)
-            if x0 <= x < x1 and y0 <= y < y1:
-                return i
-        return None
+        return self.table.hit(x, y) if self.table and self.board else None
 
     def leave_board(self, event):
         self._hover_tile = None
+        if self.board:
+            self.canvas.itemconfigure(self.tile_caption,text="ঘরে ক্লিক করে দলিল দেখুন")
         self.hide_tooltip()
 
     def on_motion(self, event):
@@ -3056,6 +2963,11 @@ class GameWindow:
         if i == self._hover_tile:
             return
         self._hover_tile = i
+        title = "ঘরে ক্লিক করে দলিল দেখুন"
+        if i is not None:
+            tile = self.board["tiles"][i]
+            title = tile["bn"] + ("   ·   " + taka(tile["price"]) if tile.get("price") else "")
+        self.canvas.itemconfigure(self.tile_caption,text=title)
         self.canvas.config(cursor="hand2" if i is not None else "")
         self.hide_tooltip()
         if i is not None:
@@ -3127,7 +3039,7 @@ class GameWindow:
         b.pack(pady=(4, 10))
         top.update_idletasks()
         if x is None:
-            x = self.root.winfo_rootx() + self.canvas_size // 2 - top.winfo_reqwidth() // 2
+            x = self.root.winfo_rootx() + self.table_width // 2 - top.winfo_reqwidth() // 2
             y = self.root.winfo_rooty() + 60
         else:
             x = x + 16
@@ -3139,6 +3051,159 @@ class GameWindow:
 
 
 # ----------------------------------------------------------------------------- entry point
+class Application:
+    """Own the one Tk root, the current match and the lifetime of its local room."""
+
+    def __init__(self, root, args, log):
+        self.root, self.args, self.log = root, args, log
+        self.defaults = dict(
+            name=args.name, host=args.host, port=args.port, password=args.password, spectate=args.spectate
+        )
+        self.game = self.room = self.atlas = self.guide = None
+        self.busy = False
+        self.music = Music(log)
+        self.saved = menu.read_settings()
+        self.prefs = dict(self.saved)
+        if args.mute:
+            self.prefs.update(music=False, effects=False)
+        self.warning = ""
+        setup_theme(root)
+        root.protocol("WM_DELETE_WINDOW", self.exit)
+        self.menu = menu.Menu(root, self)
+        self.menu.loading("ছবি ও গুটি সাজানো হচ্ছে…", 0.15)
+        root.after(110, self.load)
+
+    def load(self):
+        self.atlas = Atlas(self.root)
+        self.pieces = Pieces(self.root)
+        self.board = load_game_data()
+        self.state = {"state": "menu", "max_rounds": 10}
+        self.menu.loading("সংগীত ও খেলার নিয়ম প্রস্তুত হচ্ছে…", 0.72)
+        self.root.after(250, self.ready)
+
+    def ready(self):
+        a = self.args
+        if a.demo:
+            self.start(a.name or "অতিথি", None, 0, None, False)
+        elif a.host and a.name:
+            self.start(a.name, a.host, a.port, a.password or None, a.spectate)
+        else:
+            self.menu.home()
+            self.score()
+
+    def score(self):
+        track = "tea-gardens" if self.game else "river-lights"
+        self.music.play(track if self.prefs["music"] else None)
+
+    def change(self, key, value):
+        self.prefs[key] = self.saved[key] = value
+        if key == "music":
+            self.score()
+        try:
+            menu.save_settings(self.saved)
+        except OSError:
+            self.warning = "সেটিংস এই সেশনের জন্য প্রযোজ্য। ডিস্কে সংরক্ষণ করা যায়নি।"
+
+    def rules(self):
+        if not self.guide:
+            self.guide = RulesGuide(self)
+            self.guide.grab_set()
+            self.guide.focus_set()
+            self.root.unbind("<Return>")
+
+    def guide_closed(self):
+        self.guide = None
+        self.root.bind("<Return>", lambda e: self.menu.setup())
+
+    def disconnect(self):
+        if self.game:
+            self.game.shutdown()
+            threading.Thread(target=self.game.net.close, daemon=True).start()
+            self.game = None
+        if self.room:
+            self.room.close()
+            self.room = None
+
+    def reset(self):
+        self.disconnect()
+        self.root.unbind("<Escape>")
+        self.root.unbind("<Return>")
+        self.root.protocol("WM_DELETE_WINDOW", self.exit)
+        for w in self.root.winfo_children():
+            w.destroy()
+        self.root.grid_rowconfigure(0, weight=0)
+        self.root.grid_columnconfigure(1, weight=0)
+        self.busy = False
+
+    def home(self):
+        self.reset()
+        self.menu = menu.Menu(self.root, self)
+        self.menu.home()
+        self.score()
+
+    def lan(self, error=""):
+        self.reset()
+        self.score()
+        window = ConnectWindow(self.root, self.defaults, self.start, error, self.args.discovery_port, log=self.log)
+        back = flat_button(window.status.master, "‹  মূল মেনু", self.home, PANEL2, font=ui(10, True), padx=10)
+        set_button(back, True)
+        back.pack(anchor="w")
+        self.root.bind("<Escape>", lambda e: self.home())
+
+    def start(self, name, host, port, password, spectate, bots=2, rounds=10):
+        if self.busy:
+            return
+        self.reset()
+        self.busy = True
+        self.defaults["name"] = name
+        if host is not None:
+            self.defaults.update(host=host, port=port, password=password or "", spectate=spectate)
+        self.menu = menu.Menu(self.root, self)
+        self.menu.loading("স্থানীয় খেলা তৈরি হচ্ছে…" if host is None else "রুমে যুক্ত হচ্ছেন…", 0.4)
+
+        def prepare():
+            if host is None:
+                from practice import LocalRoom
+
+                self.room = LocalRoom(rounds=rounds, players=bots + 1, log=self.log)
+                try:
+                    self.room.start()
+                except (OSError, RuntimeError) as exc:
+                    self.home()
+                    messagebox.showerror("খেলা শুরু করা যায়নি", str(exc), parent=self.root)
+                    return
+            self.menu.loading("বোর্ড ও খেলোয়াড় প্রস্তুত হচ্ছে…", 0.85)
+            self.root.after(170, enter)
+
+        def enter():
+            address = ("127.0.0.1", self.room.port) if self.room else (host, port)
+            self.menu.frame.destroy()
+            self.game = GameWindow(
+                self.root,
+                name,
+                *address,
+                verbose=self.args.verbose,
+                password=password,
+                spectate=spectate,
+                mute=not self.prefs["effects"],
+                on_back=self.lan,
+                log=self.log,
+                practice_room=self.room,
+                camera=self.prefs["camera"],
+                app=self,
+                atlas=self.atlas,
+            )
+            self.busy = False
+            self.score()
+
+        self.root.after(100, prepare)
+
+    def exit(self):
+        self.music.stop()
+        self.disconnect()
+        self.root.destroy()
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="ধনী হবার মজার খেলা - GUI client")
     ap.add_argument("--demo", action="store_true", help="play a local match against two bots")
@@ -3150,7 +3215,7 @@ def main(argv=None):
     ap.add_argument("--mute", action="store_true", help="start with sounds switched off")
     ap.add_argument("--discovery-port", type=int, default=DISCOVERY_PORT, help="UDP port for LAN discovery")
     ap.add_argument("-v", "--verbose", action="store_true", help="also log heartbeats and ACK timings")
-    setup_console_utf8()                     # '--help > file' must not crash on the Bangla text
+    setup_console_utf8()  # '--help > file' must not crash on the Bangla text
     args = ap.parse_args(argv)
     if not (1 <= args.port <= 65535 and 1 <= args.discovery_port <= 65535):
         ap.error("TCP and discovery ports must be in 1..65535")
@@ -3158,41 +3223,12 @@ def main(argv=None):
     log.info(f"GUI ready | protocol v{PROTOCOL_VERSION} | discovery UDP {args.discovery_port}")
     native_display()
     root = tk.Tk()
-    holder = {"defaults": {"name": args.name, "host": args.host, "port": args.port,
-                           "password": args.password, "spectate": args.spectate}}
-
-    def start_game(name, host, port, password, spectate):
-        if host is None:
-            log.info("PRACTICE local game with two bots over loopback TCP")
-            from practice import LocalRoom
-            room = holder["room"] = LocalRoom()
-            host, port = "127.0.0.1", room.start()
-        else:
-            holder["defaults"] = {"name": name, "host": host, "port": port, "password": password or "",
-                                  "spectate": spectate}
-        holder["game"] = GameWindow(root, name, host, port, verbose=args.verbose, password=password,
-                                    spectate=spectate, mute=args.mute, on_back=back, log=log,
-                                    practice_room=holder.get("room"))
-
-    def back(error_text):
-        root.protocol("WM_DELETE_WINDOW", root.destroy)
-        root.grid_rowconfigure(0, weight=0)
-        root.grid_columnconfigure(1, weight=0)
-        if "room" in holder:
-            holder.pop("room").close()
-        ConnectWindow(root, holder["defaults"], start_game, error_text, args.discovery_port, log=log)
-
-    if args.demo:
-        start_game(args.name or "অতিথি", None, 0, None, False)
-    elif args.host and args.name:
-        start_game(args.name, args.host, args.port, args.password or None, args.spectate)
-    else:
-        ConnectWindow(root, holder["defaults"], start_game, discovery_port=args.discovery_port, log=log)
+    app = Application(root, args, log)
     try:
         root.mainloop()
     finally:
-        if "room" in holder:
-            holder["room"].close()
+        app.music.stop()
+        app.disconnect()
 
 
 if __name__ == "__main__":

@@ -20,6 +20,8 @@ Thumbs.db
 logs/
 *.log
 sessions/
+/preferences.json
+/preferences.tmp
 saves/
 *.pcap
 *.pcapng
@@ -34,3 +36,4 @@ saves/
 /PLAN.md
 /WORKLOG.md
 /shots/
+ROADMAP.md

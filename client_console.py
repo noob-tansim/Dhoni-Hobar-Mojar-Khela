@@ -1039,7 +1039,8 @@ class ConsoleClient:
             if self.done.is_set():
                 break
             if woke and self.args.bot_delay > 0:
-                time.sleep(self.args.bot_delay)         # "thinking" time; also lets bursts settle
+                if self.done.wait(self.args.bot_delay):
+                    break
             if woke and wants_to_bid(self.state, self.my_id):
                 time.sleep(self.rng.uniform(0, BOT_AUCTION_JITTER_S))
             gap = BOT_MIN_GAP_S - (time.monotonic() - last_send)
@@ -1047,6 +1048,8 @@ class ConsoleClient:
                 time.sleep(gap)
             # Decide AND send while holding bot_lock: the reader thread cannot process
             # the reply before the request's seq number is stored in memory["awaiting"].
+            if self.done.is_set():
+                break
             with self.bot_lock:
                 state = self.state
                 if state is None or self.board is None or self.spectator:

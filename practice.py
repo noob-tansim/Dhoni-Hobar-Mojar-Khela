@@ -47,6 +47,7 @@ class LocalRoom:
 
     def close(self):
         for bot in self.bots:
+            bot.net.closing = True  # the local server is going away, so never retry this seat
             bot.stop()
         self.server.stop()
         if self.worker.is_alive():
