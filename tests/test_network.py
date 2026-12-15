@@ -703,14 +703,19 @@ class NetworkTest(unittest.TestCase):
         with srv.lock:
             self.assertIsNone(srv.turn_deadline)
 
-        r = peers[other].request("BID", {"amount": 10})                  # NOT this player's turn
+        price = st["auction"]["min_next"]                                 # the opening bid is the price
+        with srv.lock:
+            self.assertEqual(price, srv.game.tiles[start["tile"]]["price"])
+        r = peers[cur].request("BID", {"amount": price - 1})
+        self.assertEqual(r["data"]["code"], "BID_TOO_LOW")
+        r = peers[other].request("BID", {"amount": price})               # NOT this player's turn
         self.assertEqual(r["type"], "OK", r)
-        self.assertEqual(peers[cur].event("bid")["amount"], 10)
-        r = peers[cur].request("BID", {"amount": 5})
+        self.assertEqual(peers[cur].event("bid")["amount"], price)
+        r = peers[cur].request("BID", {"amount": price + 5})
         self.assertEqual(r["data"]["code"], "BID_TOO_LOW")
         self.assertEqual(peers[cur].request("PASS_AUCTION")["type"], "OK")
         won = peers[other].event("auction_won")                          # closed: only the high bidder is left
-        self.assertEqual((won["pid"], won["amount"], won["tile"]), (other, 10, start["tile"]))
+        self.assertEqual((won["pid"], won["amount"], won["tile"]), (other, price, start["tile"]))
         st = peers[other].expect("STATE", where=lambda m: m["data"]["auction"] is None)["data"]
         self.assertIsNone(st["auction_seconds_left"])
         self.assertIsNotNone(st["turn_seconds_left"])                    # turn timer restarted
@@ -740,8 +745,10 @@ class NetworkTest(unittest.TestCase):
         cur = self.drive_to_buy(srv, peers)
         other = next(pid for pid in peers if pid != cur)
         t0 = time.time()
+        with srv.lock:
+            price = srv.game.tiles[srv.game.pending_buy]["price"]
         self.assertEqual(peers[cur].request("DECLINE")["type"], "OK")
-        self.assertEqual(peers[other].request("BID", {"amount": 10})["type"], "OK")
+        self.assertEqual(peers[other].request("BID", {"amount": price})["type"], "OK")
         won = peers[cur].event("auction_won", timeout=6)
         self.assertGreater(time.time() - t0, 2.0)                        # longer than the 1 s auction
         self.assertEqual(won["pid"], other)

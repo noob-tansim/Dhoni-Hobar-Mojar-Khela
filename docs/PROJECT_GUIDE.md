@@ -58,7 +58,7 @@ There are also 4 railway stations (সিলেট, ময়মনসিংহ,
 ## Rules used by the server
 
 - Each player starts with ৳1,500. Passing or landing on Start pays ৳200 once. A double gives another roll. Three consecutive doubles send the player to jail.
-- An unowned title can be purchased at list price. Declining starts an auction. All active players may bid, including the player who declined. The opening bid and minimum increase are ৳10. The default clock is 15 seconds. A valid bid leaves at least six seconds. Passing ends further bids from that player without cancelling an existing high bid.
+- An unowned title can be purchased at list price. Declining starts an auction. All active players may bid, including the player who declined. The opening bid must be at least the title's list price, and each later bid must beat the high bid by at least ৳10. The default clock is 15 seconds. A valid bid leaves at least six seconds. Passing ends further bids from that player without cancelling an existing high bid.
 - A bare property in a complete group earns double base rent. Buildings use the deed's schedule. Station rents are ৳25, ৳50, ৳100 and ৳200. Utility rent equals four or ten times the roll. Mortgaged squares earn no rent.
 - A full, unmortgaged group is required to build. Build and sell evenly. Four houses can be exchanged for a hotel by buying the fifth level. There are 32 houses and 12 hotels. If the bank lacks four replacement houses when a hotel is sold, the square retains only the houses available and refunds the remaining levels at half cost.
 - A mortgage pays half the price. Clear all buildings in that group first. Redemption costs the loan plus 10%, rounded up. For example, a ৳100 mortgage costs ৳110 to redeem.

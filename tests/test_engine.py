@@ -254,7 +254,7 @@ class AuctionTest(EngineTestCase):
         self.assertIsNone(g.pending_buy)
         self.assertEqual(g.current_pid(), 1)              # still A's turn
         self.assertEqual(g.snapshot()["auction"],
-                         {"tile": 3, "high_bid": 0, "high_bidder": None, "min_next": 10,
+                         {"tile": 3, "high_bid": 0, "high_bidder": None, "min_next": 60,
                           "participants": [1, 2, 3], "passed": []})
         self.assertCode("WRONG_PHASE", g.end_turn, 1)     # the turn waits for the auction
 
@@ -268,16 +268,16 @@ class AuctionTest(EngineTestCase):
 
     def test_min_increment_and_bid_too_low(self):
         g, _ = self.auction_game()
-        self.assertCode("BID_TOO_LOW", g.bid, 2, 9)       # first bid: at least the increment (10)
-        events = g.bid(2, 10)                             # B bids although it is A's turn
+        self.assertCode("BID_TOO_LOW", g.bid, 2, 59)      # first bid: at least the square's price (60)
+        events = g.bid(2, 60)                             # B bids although it is A's turn
         self.assertEqual(kinds(events), ["bid"])
-        self.assertEqual({k: events[0][k] for k in ("pid", "tile", "amount")}, {"pid": 2, "tile": 3, "amount": 10})
-        self.assertEqual(g.snapshot()["auction"]["min_next"], 20)
-        self.assertCode("BID_TOO_LOW", g.bid, 3, 19)
-        g.bid(3, 25)                                      # any amount >= min_next is fine
-        g.bid(3, 40)                                      # the leader may raise their own bid
+        self.assertEqual({k: events[0][k] for k in ("pid", "tile", "amount")}, {"pid": 2, "tile": 3, "amount": 60})
+        self.assertEqual(g.snapshot()["auction"]["min_next"], 70)
+        self.assertCode("BID_TOO_LOW", g.bid, 3, 69)
+        g.bid(3, 75)                                      # any amount >= min_next is fine
+        g.bid(3, 90)                                      # the leader may raise their own bid
         a = g.snapshot()["auction"]
-        self.assertEqual((a["high_bid"], a["high_bidder"], a["min_next"]), (40, 3, 50))
+        self.assertEqual((a["high_bid"], a["high_bidder"], a["min_next"]), (90, 3, 100))
 
     def test_bid_and_pass_errors(self):
         g = make_game([(1, 2)], ("A", "B", "C"))
@@ -290,26 +290,26 @@ class AuctionTest(EngineTestCase):
         self.assertCode("NOT_PARTICIPANT", g.pass_auction, 99)
         for bad in (True, "50", 10.0, None, [10]):
             self.assertCode("BAD_AMOUNT", g.bid, 2, bad)
-        g.players[2].cash = 30
-        self.assertCode("NO_MONEY", g.bid, 2, 31)
-        g.bid(2, 30)                                      # exactly all your cash is allowed
+        g.players[2].cash = 70
+        self.assertCode("NO_MONEY", g.bid, 2, 71)
+        g.bid(2, 70)                                      # exactly all your cash is allowed
         g.pass_auction(3)
         self.assertCode("ALREADY_PASSED", g.bid, 3, 100)
         self.assertCode("ALREADY_PASSED", g.pass_auction, 3)
 
     def test_auto_close_when_only_the_leader_is_left(self):
         g, _ = self.auction_game()
-        g.bid(2, 10)
-        g.bid(3, 20)
+        g.bid(2, 60)
+        g.bid(3, 70)
         g.pass_auction(1)
         self.assertEqual(g.phase, "auction")              # B could still out-bid C
         events = g.pass_auction(2)
         self.assertEqual(kinds(events), ["auction_pass", "auction_won", "pay"])
         won = first(events, "auction_won")
-        self.assertEqual((won["pid"], won["tile"], won["amount"]), (3, 3, 20))
+        self.assertEqual((won["pid"], won["tile"], won["amount"]), (3, 3, 70))
         self.assertIsNone(g.auction)
         self.assertEqual(g.owner[3], 3)
-        self.assertEqual(g.players[3].cash, 1480)
+        self.assertEqual(g.players[3].cash, 1430)
         self.assertEqual(g.phase, "act")                  # back to A's turn
         self.assertEqual(g.current_pid(), 1)
         self.assertEqual(g.stats["players"]["3"]["auctions_won"], 1)
@@ -319,13 +319,13 @@ class AuctionTest(EngineTestCase):
         g, _ = self.auction_game()
         g.pass_auction(1)
         g.pass_auction(2)
-        events = g.bid(3, 10)
+        events = g.bid(3, 60)
         self.assertEqual(kinds(events), ["bid", "auction_won", "pay"])
         self.assertEqual(g.owner[3], 3)
 
     def test_leader_may_pass_and_bid_stands(self):
         g, _ = self.auction_game(players=("A", "B"))
-        g.bid(2, 30)
+        g.bid(2, 80)
         g.pass_auction(2)                                 # B keeps the lead but stops raising
         self.assertEqual(g.phase, "auction")              # A may still out-bid
         events = g.pass_auction(1)
@@ -345,13 +345,13 @@ class AuctionTest(EngineTestCase):
 
     def test_close_auction_by_timer(self):
         g, _ = self.auction_game()
-        g.bid(2, 50)
+        g.bid(2, 100)
         before = total_cash(g)
         events = g.close_auction()
         self.assertEqual(kinds(events), ["auction_won", "pay"])
         self.assertEqual(g.owner[3], 2)
-        self.assertEqual(g.players[2].cash, 1450)
-        self.assertEqual(total_cash(g), before - 50)      # the bid goes to the bank, nowhere else
+        self.assertEqual(g.players[2].cash, 1400)
+        self.assertEqual(total_cash(g), before - 100)      # the bid goes to the bank, nowhere else
         self.assertEqual(g.phase, "act")
         self.assertCode("NO_AUCTION", g.close_auction)
 
@@ -372,7 +372,7 @@ class AuctionTest(EngineTestCase):
         self.assertEqual(g.phase, "auction")
         self.assertEqual(g.auto_finish_turn(1), [])       # never closes an auction itself
         self.assertIsNotNone(g.auction)
-        g.bid(2, 10)
+        g.bid(2, 60)
         g.close_auction()
         g.auto_finish_turn(1)
         self.assertEqual(g.current_pid(), 2)
@@ -390,19 +390,19 @@ class AuctionTest(EngineTestCase):
 
     def test_bankrupt_bidder_leaves_and_bid_is_withdrawn(self):
         g, _ = self.auction_game()
-        g.bid(2, 50)
+        g.bid(2, 100)
         g.declare_bankruptcy(2)
         a = g.snapshot()["auction"]
-        self.assertEqual((a["high_bid"], a["high_bidder"], a["min_next"]), (0, None, 10))
+        self.assertEqual((a["high_bid"], a["high_bidder"], a["min_next"]), (0, None, 60))
         self.assertIn(2, a["passed"])
-        g.bid(3, 10)
+        g.bid(3, 60)
         self.assertEqual(g.phase, "auction")              # A can still bid
         g.pass_auction(1)
         self.assertEqual(g.owner[3], 3)
 
     def test_current_player_bankrupt_during_auction(self):
         g, _ = self.auction_game()
-        g.bid(2, 40)
+        g.bid(2, 80)
         events = g.declare_bankruptcy(1)                  # A gives up while the auction runs
         self.assertEqual(kinds(events)[:3], ["bankrupt", "auction_won", "pay"])
         self.assertEqual(g.owner[3], 2)                   # the auction is settled at once ...
@@ -841,13 +841,13 @@ class SaveLoadTest(EngineTestCase):
         g = make_game([(1, 2)], ("A", "B", "C"))
         g.roll(1)
         g.decline(1)
-        g.bid(2, 30)
+        g.bid(2, 70)
         g.pass_auction(3)
         g2 = self.roundtrip(g)
         self.assertEqual(g2.phase, "auction")
         self.assertEqual(g2.snapshot()["auction"], g.snapshot()["auction"])
         for game in (g, g2):
-            game.bid(1, 40)
+            game.bid(1, 80)
             events = game.pass_auction(2)
             self.assertEqual(first(events, "auction_won")["pid"], 1)
         self.assertEqual(g.to_dict(), g2.to_dict())
@@ -929,7 +929,7 @@ class StatsTest(EngineTestCase):
         g.buy(1)
         g.roll(1)                                         # A: 9 Bandar Bazar -> auction
         g.decline(1)
-        g.bid(2, 10)
+        g.bid(2, 120)                                     # the opening bid is the price (120)
         g.pass_auction(1)                                 # B wins
         g.end_turn(1)
         g.players[2].pos = 3

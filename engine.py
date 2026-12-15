@@ -697,8 +697,11 @@ class Game:
     # too) may bid, in any order and outside their turn. The server runs the
     # auction clock and calls close_auction() when it expires.
     def _min_next_bid(self) -> int:
+        """The opening bid is the square's own price; after that, beat the leader by the increment."""
         a, step = self.auction, self.rules["auction_min_increment"]
-        return a["high_bid"] + step if a["high_bidder"] is not None else step
+        if a["high_bidder"] is None:
+            return self.tiles[a["tile"]]["price"]
+        return a["high_bid"] + step
 
     def _start_auction(self, p: Player, tid: int):
         self.auction = {"tile": tid, "high_bid": 0, "high_bidder": None,
