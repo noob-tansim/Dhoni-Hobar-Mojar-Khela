@@ -38,6 +38,7 @@ from tkinter import messagebox, ttk
 
 import gui_art as art
 import menu
+import motion
 from board_view import WIDTHS
 from common import (
     DEFAULT_PORT,
@@ -93,10 +94,8 @@ K = 1.0                             # overlay and type scale
 CENTER = 396                        # logical origin shared by overview and zoom
 PAD = 6
 
-WALK_MS = 96                        # six frames per square
 FRAME_MS = 16                       # animation frame (target 60 fps)
 MAX_STEP_SQUARES = 12               # longer (or backward) moves jump in one arc
-TUMBLE_MS = 440                     # dice tumble before landing on the server's result
 TOAST_MS = 1900
 CARD_MS = 3000                      # a drawn card stays on the felt this long
 FATAL_CODES = {"BAD_PASSWORD", "GAME_STARTED", "BAD_VERSION", "ROOM_FULL", "SERVER_FULL", "BAD_NAME"}
@@ -329,6 +328,11 @@ class Sound:
     # Each note is (onset ms, frequency Hz, tail ms, gain). Chime tails overlap.
     TUNES = {
         "dice": [(0, 420, 36, .68), (32, 550, 32, .48), (74, 370, 48, .58), (127, 475, 35, .32)],
+        "impact1": [(0, 316, 45, .64), (69, 475, 45, .52)],
+        "impact2": [(0, 384, 38, .38), (75, 510, 32, .31)],
+        "impact3": [(0, 420, 29, .23), (78, 550, 25, .18)],
+        "step": [(0, 337, 48, .32), (8, 614, 31, .11)],
+        "land": [(0, 263, 54, .51), (36, 395, 43, .26)],
         "money": [(0, 880, 122, .59), (52, 1319, 138, .43)],
         "buy": [(0, 523, 145, .72), (62, 784, 152, .54)],
         "jail": [(0, 392, 142, .65), (77, 294, 181, .63)],
@@ -1047,7 +1051,8 @@ class GameWindow:
         self.anim_queue: list = []               # [(pid, [squares...]), ...]
         self._anim_job = None
         self._expect_companion = False           # True until the STATE that follows an animated EVENT
-        self._tumble_job, self._tumble_faces, self._tumble_end = None, None, 0.0
+        self._tumble_job, self._tumble_faces = None, None
+        self._landing_card = None
         self._fair_badge = None                  # True/False/None for the dice just rolled
         self._toast_q: list = []
         self._toast_job = None
@@ -1321,7 +1326,6 @@ class GameWindow:
     def draw_board(self):
         cv = self.canvas
         self._finish_animation(snap=False)
-        self._stop_tumble()
         cv.delete("waiting", "center", "dice", "ov", "toast", "fair", "cardpop", "landing")
         self._keys.clear()
         for job in (self._toast_job, self._jobs.pop("card", None), self._jobs.pop("warm",None)):
@@ -1509,7 +1513,7 @@ class GameWindow:
         self.request_render()
 
     def on_events(self, events):
-        moves, dice, fair = [], None, None
+        moves, dice, fair, card = [], None, None, None
         for e in events:
             kind = e.get("kind")
             if kind == "dice_proof":
@@ -1523,7 +1527,7 @@ class GameWindow:
             if kind in ("pay", "collect") and isinstance(e.get("amount"), int) and e["amount"] > 0:
                 self.fly_money(e.get("frm") if kind == "pay" else None, e.get("to"), e["amount"])
             if kind == "card":
-                self.show_card(e)
+                card = e
             if kind == "move":
                 moves.append(e)
             elif kind == "dice" and isinstance(e.get("dice"), list) and dice is None:
@@ -1553,6 +1557,11 @@ class GameWindow:
         if dice is not None:
             self._fair_badge = fair
         self._start_animation(moves, dice)
+        if card:
+            if self.animating():
+                self._landing_card = card
+            else:
+                self.show_card(card)
 
     def _event_text(self, e):
         """The event's Bangla text; trade reasons get a Bangla fallback if the text is missing."""
@@ -1591,11 +1600,10 @@ class GameWindow:
             self.add_event("ছক্কার প্রমাণ এসেছে (যাচাই করা হয়নি)", "sys")
 
     def on_state(self, d):
-        if self._expect_companion:
-            self._expect_companion = False         # this STATE belongs to the batch being animated
-        else:
-            self._finish_animation(snap=False)     # a newer STATE: finish any running animation at once
-            self._stop_tumble()
+        # A timed auction, game over or unrelated snapshot supersedes the presentation.
+        if not self._expect_companion or d.get("auction") or d["state"] != "playing":
+            self._finish_animation(snap=False)
+        self._expect_companion = False
         prev = self.state
         self.state = d
         # Open once, after WELCOME and the first complete snapshot. A reconnect
@@ -1751,7 +1759,6 @@ class GameWindow:
         if not event.widget.winfo_exists() or event.widget.winfo_toplevel() != self.root or self.guide:
             return
         if self.animating():
-            self._stop_tumble()
             self._finish_animation()
         else:
             self.options()
@@ -2015,7 +2022,7 @@ class GameWindow:
         cv.delete(tag)
         r = image.width()/2
         cv.create_oval(x-r*.88, y-r*.3, x+r*.96, y+r*.32, fill="#573929",
-                       outline=GOLD if current else "#553c37", width=2, tags=("world","tok",tag))
+                       outline=GOLD if current else "#553c37", width=2, tags=("world","tok",tag,f"shadow{pid}"))
         cv.create_image(x, y-r*.64, image=image, tags=("world","tok",tag,f"figure{pid}"))
         cv.move(tag, *self.table.offset)
 
@@ -2046,14 +2053,15 @@ class GameWindow:
         alive = {p["id"]: p for p in s["players"] if not p.get("bankrupt")}
         counts = {}
         for p in alive.values():
-            counts[p["pos"]] = counts.get(p["pos"], 0) + 1
+            tile = self.anim_pos.get(p["id"], p["pos"])
+            counts[tile] = counts.get(tile, 0) + 1
         cur = s.get("current") if s.get("state") == "playing" else None
         for pid, p in alive.items():
-            self._ensure_token(p, counts[p["pos"]], pid == cur)
+            self._ensure_token(p, counts[self.anim_pos.get(pid, p["pos"])], pid == cur)
         for pid in self.tok_xy.keys() - alive.keys():
             cv.delete(f"p{pid}")
             del self.tok_xy[pid]
-            del self.token_styles[pid]
+            self.token_styles.pop(pid, None)
         for pid, (x, y) in sorted(self._targets().items(), key=lambda pair: pair[1][1]):
             self._move_token(pid, x, y)
             cv.tag_raise(f"p{pid}")
@@ -2078,12 +2086,10 @@ class GameWindow:
 
     # ---------------------------------------------------------------- animation (after() only)
     def _start_animation(self, moves, dice):
-        """Tumble the dice, then walk tokens square by square with a small hop."""
-        self._finish_animation(snap=False)            # a new batch replaces any running animation
+        """Present the roll, hold the result and follow the authoritative route."""
+        self._finish_animation(snap=False)  # a new batch replaces any running animation
         if self.state and not self.tok_xy:
             self._place_tokens()
-        if dice:
-            self._start_tumble(dice)
         steps = []
         for e in moves:
             pid, frm, to = e.get("pid"), e.get("frm"), e.get("to")
@@ -2094,12 +2100,21 @@ class GameWindow:
             dist = (to - frm) % 40
             path = [(frm + k) % 40 for k in range(1, dist + 1)] if 0 < dist <= MAX_STEP_SQUARES else [to]
             if pid not in self.anim_pos:
-                self.anim_pos[pid] = frm              # keep the token where it was until it walks
+                self.anim_pos[pid] = frm  # keep the token where it was until it walks
             steps.append((pid, path))
         self._expect_companion = bool(steps or dice)
+        if not self._expect_companion:
+            return
+        if self.practice_room:
+            self.practice_room.presentation_ready.clear()
+        self._end_card()
+        self.anim_queue = steps
         if steps:
-            self.anim_queue = steps
-            self._anim_job = self.root.after(TUMBLE_MS if dice else 0, self._anim_next_square)
+            self._place_tokens()
+        if dice:
+            self._start_tumble(dice)
+        else:
+            self._anim_job = self.root.after_idle(self._anim_next_square)
 
     def _anim_next_square(self):
         self._anim_job = None
@@ -2107,52 +2122,78 @@ class GameWindow:
             self._finish_animation()
             return
         pid, path = self.anim_queue[0]
-        if self.camera and not self.table.close and not self.state.get("auction"):
+        if self.camera and not self.table.close:
             self._camera_view(True)
-        if self.table.close:
-            self._ensure_token(self.player(pid), 1, True)
+        if pid not in self.tok_xy:
+            self._finish_animation()
+            return
+        self._ensure_token(self.player(pid), 1, True)
         self.canvas.tag_raise(f"p{pid}")
         self._raise_overlays()
-        jump = len(path) == 1 and self.anim_pos.get(pid) is not None and \
-            (path[0] - self.anim_pos[pid]) % 40 != 1
-        self.anim_pos[pid] = path.pop(0)
+        origin, target = self.anim_pos[pid], path.pop(0)
+        self.anim_pos[pid] = target
         if not path:
             self.anim_queue.pop(0)
-        start = dict(self.tok_xy)
-        end = self._targets()
-        frames = 12 if jump else max(3, WALK_MS // FRAME_MS)
-        hop = (26 if jump else 9) * K
-        self._lift = 0
+        self._touched_down = False
         self._step_start = time.monotonic()
-        self._tween(pid, start, end, frames, hop, 1)
+        self._tween(pid, origin, target, dict(self.tok_xy), self._targets())
 
-    def _tween(self, walker, start, end, frames, hop, k):
-        # Skip missed frames instead of stretching the whole walk under load.
+    def _tween(self, walker, origin, target, start, end):
+        """Track the board plane separately from the figurine's airborne arc."""
+        last = not self.anim_queue
+        jumping = (target - origin) % 40 != 1
+        corner = origin % 10 == 0 or target % 10 == 0
         elapsed = (time.monotonic() - self._step_start) * 1000
-        k = max(k, min(frames, 1 + int(elapsed / FRAME_MS)))
-        t = k / frames
-        ease = t * t * (3 - 2 * t)                    # smoothstep
+        t = min(1.0, elapsed / motion.step_ms(origin, target, last))
+        hop = motion.hop_at(t, last, corner)
+        if hop.travel == 1 and not self._touched_down:
+            self._touched_down = True
+            self.sfx("land" if last else "step")
         for pid, (ex, ey) in end.items():
             if pid not in self.tok_xy:
                 continue
             sx, sy = start.get(pid, (ex, ey))
-            x, y = sx + (ex-sx)*ease, sy + (ey-sy)*ease
+            x = sx + (ex - sx) * hop.travel
+            y = sy + (ey - sy) * hop.travel
             self._move_token(pid, x, y)
-            if pid == walker:
-                lift = -hop * math.sin(math.pi*t)
-                self.canvas.move(f"figure{pid}",0,lift-self._lift)
-                self._lift = lift
-                if self.table.close:
-                    self.table.follow(x, y, self.board["tiles"][self.anim_pos[pid]])
-                    self._raise_overlays()
-        if k < frames:
-            self._anim_job = self.root.after(FRAME_MS, self._tween, walker, start, end, frames, hop, k + 1)
-        elif self.anim_queue:
-            self._anim_job = self.root.after(FRAME_MS, self._anim_next_square)
-        else:                                         # walked to the end: hand over to STATE positions
-            self._anim_job = self.root.after(380 if self.table.close else 30, self._finish_animation)
+            if pid != walker:
+                continue
+            if self.table.close:
+                # A continuous pan lets the piece lead and catch up between contacts.
+                self.table.follow(
+                    sx + (ex - sx) * hop.camera,
+                    sy + (ey - sy) * hop.camera,
+                    self.board["tiles"][target if hop.travel >= 0.5 else origin],
+                )
+                self._raise_overlays()
+            self._pose_token(walker, x, y, 1 if ex >= sx else -1, hop, jumping, last or corner)
+
+        if t < 1:
+            self._anim_job = self.root.after(FRAME_MS, self._tween, walker, origin, target, start, end)
+        elif not last:
+            self._anim_job = self.root.after_idle(self._anim_next_square)
+        else:
+            self._anim_job = self.root.after(motion.LAND_MS, self._finish_animation)
+
+    def _pose_token(self, pid, x, y, direction, hop, jumping, accent):
+        width = self.token_styles[pid][0].width()
+        img = self.atlas.hopping(self.player(pid)["token"], direction * hop.lean, width)
+        lift = width * hop.height * (1.15 if jumping else 0.57 if accent else 0.44)
+        dx, dy = self.table.offset
+        x, y = x + dx, y + dy
+        cv = self.canvas
+        cv.itemconfigure(f"figure{pid}", image=img)
+        cv.coords(f"figure{pid}", x, y - img.height() * 0.32 - lift)
+        r = width * (0.45 - 0.18 * hop.height)
+        cv.coords(f"shadow{pid}", x - r, y - r * 0.34, x + r, y + r * 0.34)
+        cv.itemconfigure(
+            f"shadow{pid}",
+            fill=mix("#573929", "#b79062", hop.height * 0.72),
+            width=1 if hop.height > 0.15 else 2,
+        )
 
     def _finish_animation(self, snap=True):
+        self._stop_tumble()
         if self._anim_job is not None:
             self.root.after_cancel(self._anim_job)
             self._anim_job = None
@@ -2161,75 +2202,93 @@ class GameWindow:
         if self.table and self.table.close:
             self._camera_view(False)
         elif busy:
-            # A cancelled hop can leave the icon above its shadow.
-            self.token_styles.clear()
+            self.token_styles.clear()  # restore the resting pose after an interrupted hop
         if busy and snap and self.state:
             self._place_tokens()
         elif busy:
             self.request_render()
+        card, self._landing_card = self._landing_card, None
+        if snap and card:
+            self.show_card(card)
+        if self.practice_room:
+            self.practice_room.presentation_ready.set()
 
     def animating(self) -> bool:
         return bool(self.anim_pos or self.anim_queue or self._tumble_faces is not None)
 
     def _start_tumble(self, final):
         self._final_dice = list(final)
-        self._tumble_end = time.monotonic() + TUMBLE_MS / 1000
+        self._impacts = 0
+        self._throw_start = time.monotonic()
         self.canvas.delete("fair")
-        if self._tumble_job is None:
-            self._tumble_step()
+        self._tumble_step()
 
     def _tumble_step(self):
-        if time.monotonic() >= self._tumble_end:
-            self._tumble_job, self._tumble_faces = None, None
-            self._keys.pop("dice", None)
-            self._draw_dice(self._final_dice)
-            self._draw_fair_badge()
-            if self.table.close:
-                self.canvas.itemconfigure("dice",state="hidden")
-                self.canvas.itemconfigure("fair",state="hidden")
+        elapsed = (time.monotonic() - self._throw_start) * 1000
+        self._tumble_job = None
+        if elapsed >= motion.THROW_MS:
+            self._tumble_faces = [motion.throw_at(motion.THROW_MS, k) for k in range(2)]
+            self._draw_dice()
+            self._tumble_job = self.root.after(motion.READ_MS, self._begin_walk)
             return
-        t = 1-(self._tumble_end-time.monotonic())*1000/TUMBLE_MS
-        frame = int(max(0,t)*24)%24
-        self._tumble_faces = [(frame, -12*(1-t), -36*math.sin(t*math.pi)),
-                              ((32-frame)%24, 12*(1-t), -25*math.sin(t*math.pi))]
+        impacts = sum(elapsed >= ms for ms in motion.IMPACT_MS)
+        if impacts > self._impacts:
+            self._impacts = impacts
+            self.sfx(f"impact{impacts}")
+        self._tumble_faces = [motion.throw_at(elapsed, k) for k in range(2)]
         self._draw_dice()
-        self._tumble_job = self.root.after(18,self._tumble_step)
+        self._tumble_job = self.root.after(FRAME_MS, self._tumble_step)
+
+    def _begin_walk(self):
+        self._tumble_job = self._tumble_faces = None
+        self._keys.pop("dice", None)
+        self._draw_dice(self._final_dice)
+        self._draw_fair_badge()
+        self._anim_next_square()
 
     def _stop_tumble(self):
         if self._tumble_job is not None:
             self.root.after_cancel(self._tumble_job)
-            self._tumble_job = None
-            self._tumble_faces = None
+            self._tumble_job = self._tumble_faces = None
             self._keys.pop("dice", None)
             self._draw_dice()
             self._draw_fair_badge()
 
     def _draw_dice(self, faces=None):
-        """Use the baked rotation frames until the server result settles."""
-        cv = self.canvas
-        tumbling = self._tumble_faces
-        if faces is None and not tumbling and self.state:
+        cv, tumble = self.canvas, self._tumble_faces
+        if faces is None and not tumble and self.state:
             faces = self.state.get("last_dice")
-        key = None if tumbling else tuple(faces or ())
+        key = None if tumble else tuple(faces or ())
         if key is not None and self._keys.get("dice") == key:
-            return                                   # unchanged: nothing to redraw
+            return
         self._keys["dice"] = key
         cv.delete("dice")
-        if not tumbling and (not faces or len(faces) != 2):
-            return
-        dice = tumbling or [(v, 0.0, 0.0) for v in faces]
-        u = self.board_width / 1000
-        large = self.camera and self.board_width>=800
-        d = (144 if large else 76) if tumbling else 64*u
-        cv.itemconfigure("overview",state="hidden" if tumbling or self.table.close else "normal")
-        gap = 8*u
-        m = mid()
-        y = m + 33*u
-        for k, (v, jx, jy) in enumerate(dice):
-            img = self.atlas.rolling(v,large) if tumbling else self.atlas.get(v+5,d)
-            cv.create_image(m + (k-.5)*(d+gap) + jx, y+jy, image=img, tags="dice")
-        if not tumbling and faces[0] == faces[1]:
-            cv.create_text(m-115*u,y,text="জোড়া",fill=GOLD_HI,font=ui(fs(11),True),tags="dice")
+        cv.itemconfigure("overview", state="hidden" if tumble or self.table.close else "normal")
+        u, m = self.board_width / 1000, mid()
+        if tumble:
+            large = self.camera and self.board_width >= 800
+            for pose, value in zip(tumble, self._final_dice):
+                img = self.atlas.rolling(value, pose.frame, large)
+                d = img.width()
+                x, y = m + d * pose.x, m + d * (pose.y + 0.19)
+                r = d * (0.31 - 0.15 * pose.height)
+                cv.create_oval(
+                    x - r,
+                    y + 0.28 * d,
+                    x + r,
+                    y + 0.39 * d,
+                    outline="",
+                    fill=mix("#061a21", "#134145", pose.height),
+                    tags="dice",
+                )
+                cv.create_image(x, y - d * pose.height, image=img, tags="dice")
+        elif faces and len(faces) == 2:
+            for k, value in enumerate(faces):
+                cv.create_image(
+                    m + (k - 0.5) * 72 * u, m + 33 * u, image=self.atlas.get(value + 5, 64 * u), tags="dice"
+                )
+            if faces[0] == faces[1]:
+                cv.create_text(m-115*u,m+33*u,text="জোড়া",fill=GOLD_HI,font=ui(fs(11),True),tags="dice")
         self._raise_overlays()
 
     def _draw_fair_badge(self):

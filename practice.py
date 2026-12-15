@@ -26,6 +26,9 @@ class LocalRoom:
                                max_conns=8, turn_timeout=90, no_discovery=True, auction_seconds=12)
         self.server = Server(args, self.log)
         self.players, self.delay = players, delay
+        # A GUI can hold the next bot decision until the local roll has landed.
+        self.presentation_ready = threading.Event()
+        self.presentation_ready.set()
         self.bots = []
         self.worker = threading.Thread(target=self.server.serve_forever, daemon=True, name="local-server")
 
@@ -39,7 +42,7 @@ class LocalRoom:
     def add_bot(self, name):
         args = SimpleNamespace(host="127.0.0.1", port=self.port, name=name, lang="bn", bot=True,
                                spectate=False, autostart=self.players, password=None,
-                               bot_delay=self.delay, exit_on_end=True)
+                               bot_delay=self.delay, exit_on_end=True, presentation_ready=self.presentation_ready)
         bot = SilentBot(args, BotLog(self.log, {"name": name}))
         self.bots.append(bot)
         threading.Thread(target=bot.run, daemon=True, name=f"bot-{name}").start()
@@ -49,6 +52,7 @@ class LocalRoom:
         for bot in self.bots:
             bot.net.closing = True  # the local server is going away, so never retry this seat
             bot.stop()
+        self.presentation_ready.set()
         self.server.stop()
         if self.worker.is_alive():
             self.worker.join(timeout=2)

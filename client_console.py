@@ -1046,6 +1046,9 @@ class ConsoleClient:
             gap = BOT_MIN_GAP_S - (time.monotonic() - last_send)
             if gap > 0:
                 time.sleep(gap)
+            ready = getattr(self.args, "presentation_ready", None)
+            if ready is not None and not (self.state or {}).get("auction"):
+                ready.wait(timeout=8)  # local presentation only, never block the network reader
             # Decide AND send while holding bot_lock: the reader thread cannot process
             # the reply before the request's seq number is stored in memory["awaiting"].
             if self.done.is_set():

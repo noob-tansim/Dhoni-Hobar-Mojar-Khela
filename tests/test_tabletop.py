@@ -8,8 +8,10 @@ import unittest
 import wave
 from pathlib import Path
 from unittest.mock import Mock
+from zipfile import ZipFile
 
 import menu
+import motion
 from board_view import CLOSE, WIDTHS
 from common import ROOT
 from soundtrack import Music
@@ -31,17 +33,55 @@ class DesktopTest(unittest.TestCase):
             self.assertEqual(menu.read_settings(path), menu.DEFAULTS)
 
     def test_sheet_bounds_and_plates(self):
-        def dimensions(name):
-            with (ART / name).open("rb") as image:
+        def dimensions(name, archive=None):
+            with archive.open(name) if archive else (ART / name).open("rb") as image:
                 header = image.read(24)
             self.assertTrue(header.startswith(b"\x89PNG"))
             return struct.unpack(">II", header[16:])
 
         sizes = json.loads((ART / "sizes.json").read_text())
         self.assertEqual(dimensions("pieces.png"), (14 * max(sizes), sum(sizes)))
-        self.assertEqual(dimensions("roll.png"), (6 * 160, 4 * 160))
+        with ZipFile(ART / "motion.zip") as archive:
+            rows, extra = divmod(6 * motion.ROLL_FRAMES, motion.ROLL_COLUMNS)
+            self.assertEqual(extra, 0)
+            for i in range(rows):
+                self.assertEqual(
+                    dimensions(f"roll{i}.png", archive),
+                    (motion.ROLL_COLUMNS * motion.ROLL_SIZE, motion.ROLL_SIZE),
+                )
+            for i in range(6):
+                self.assertEqual(
+                    dimensions(f"hop{i}.png", archive),
+                    ((motion.LEAN_STEPS * 2 + 1) * motion.PIECE_SIZE, motion.PIECE_SIZE),
+                )
+
         for w in (*WIDTHS, CLOSE):
             self.assertEqual(dimensions(f"board-{w}.png"), (round(w * 1.04), round(w * 0.74)))
+
+    def test_dice_drop_and_settle(self):
+        for die in (0, 1):
+            poses = [motion.throw_at(ms, die) for ms in range(0, motion.THROW_MS + 1, 10)]
+            self.assertGreater(poses[0].height, 0.8)
+            self.assertGreaterEqual(min(p.height for p in poses), 0)
+            self.assertEqual(poses[-1].frame, motion.ROLL_FRAMES - 1)
+            self.assertAlmostEqual(poses[-1].height, 0)
+            self.assertEqual(sorted(p.frame for p in poses), [p.frame for p in poses])
+            self.assertEqual(motion.throw_at(motion.THROW_MS + 500, die), poses[-1])
+        self.assertNotEqual(motion.throw_at(600, 0).frame, motion.throw_at(600, 1).frame)
+
+    def test_hop_leads_then_lands(self):
+        poses = [motion.hop_at(k / 100, last=True) for k in range(101)]
+        self.assertEqual(poses[0], (0, 0, 0, 0))
+        self.assertAlmostEqual(poses[-1].height, 0)
+        self.assertEqual(poses[-1].travel, 1)
+        self.assertEqual(poses[-1].camera, 1)
+        self.assertGreater(poses[25].lean, 0)
+        self.assertLess(poses[70].lean, 0)
+        self.assertGreater(poses[42].height, 0.95)
+        self.assertGreater(poses[92].height, 0)
+        self.assertGreater(motion.step_ms(9, 10, False), motion.step_ms(8, 9, False))
+        self.assertGreater(motion.step_ms(8, 9, True), motion.step_ms(8, 9, False))
+        self.assertLess(motion.step_ms(39, 0, False), motion.step_ms(10, 30, False))
 
     def test_music_buffers_and_switching(self):
         music = Music(logging.getLogger("test"))

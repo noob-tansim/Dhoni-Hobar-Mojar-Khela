@@ -4,7 +4,9 @@ import json
 import math
 import random
 import sys
+from io import BytesIO
 from pathlib import Path
+from zipfile import ZipFile, ZipInfo
 
 from PIL import Image, ImageColor, ImageDraw, ImageFilter
 
@@ -12,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from board_view import ASPECT, CLOSE, WIDTHS, View
 from gui_art import TOKEN_COLORS
+from motion import LEAN_STEPS, PIECE_SIZE, ROLL_COLUMNS, ROLL_FRAMES, ROLL_SIZE
 
 OUT = ROOT / "assets" / "tabletop"
 INK, BRASS, LIGHT = "#312334", "#d78c32", "#ffebae"
@@ -98,7 +101,9 @@ def waterfront(p):
         x, y = rng.uniform(-206, 200), rng.uniform(-65, -40)
         p.line(
             [(x, y), (x + rng.uniform(1, 17), y)],
-            rng.choice(["#f5b96f", "#ffdf96", "#aa7855"] if abs(x) < 32 else ["#216967", "#438077", "#155451"]),
+            rng.choice(
+                ["#f5b96f", "#ffdf96", "#aa7855"] if abs(x) < 32 else ["#216967", "#438077", "#155451"]
+            ),
             0.9,
         )
     p.poly([(47, -60), (87, -60), (77, -54), (56, -54)], "#122535")
@@ -256,7 +261,10 @@ def figurine(p, n):
             for r, col in [(47, "#782d68"), (43, "#fa88b2"), (35, "#ffd1cc")]:
                 p.poly(
                     [
-                        (49 + math.sin(a) * r * u + math.cos(a) * v, 57 - math.cos(a) * r * u + math.sin(a) * v)
+                        (
+                            49 + math.sin(a) * r * u + math.cos(a) * v,
+                            57 - math.cos(a) * r * u + math.sin(a) * v,
+                        )
                         for u, v in [(0, 0), (0.45, -12), (1, 0), (0.45, 12)]
                     ],
                     col,
@@ -315,58 +323,109 @@ def die(p, n):
         p.oval(x, y, 6.1, 6.1, "#af2a28" if n == 1 else "#1a293b")
 
 
-def roll_sheet():
-    """Bake a rotating cube into 24 transparent frames with projected pip circles."""
-    k = 5
-    atlas = Image.new("RGBA", (6 * 160, 4 * 160))
-    for frame in range(24):
-        cell = Image.new("RGBA", (100 * k, 100 * k))
-        p = Pen(cell, k)
-        a = math.tau * frame / 24
+def rolling_die(result, frame):
+    """Project all visible faces, braking into the orientation for this result."""
+    cell = Image.new("RGBA", (500, 500))
+    p = Pen(cell, 5)
+    t = frame / (ROLL_FRAMES - 1)
+    remaining = (1 - t) ** 1.35
+    angle = math.tau * remaining
+    # At rest +Z is toward the player. Change the orientation by turning
+    # the same numbered cube, keeping opposite sides and handedness intact.
+    sides = ((2, 3, 1), (3, 1, 2), (1, 2, 3), (6, 2, 4), (4, 1, 5), (5, 3, 6))[result - 1]
+    rx = -0.32 + angle * 1.14
+    ry = -0.37 + angle * (1.42 if result % 2 else -1.42)
+    rz = 0.43 * math.sin(angle * 1.55) * remaining + 0.08 * math.sin(6 * math.pi * t) * (1 - t)
+    c, s = math.cos(rx), math.sin(rx)
+    a, b = math.cos(ry), math.sin(ry)
+    d, e = math.cos(rz), math.sin(rz)
 
-        def rotate(x, y, z, a=a):
-            c, s = math.cos(a + 0.28), math.sin(a + 0.28)
-            y, z = c * y - s * z, s * y + c * z
-            c, s = math.cos(2 * a - 0.45), math.sin(2 * a - 0.45)
-            return c * x + s * z, y, c * z - s * x
+    def rotate(x, y, z):
+        y, z = c * y - s * z, s * y + c * z
+        x, z = a * x + b * z, a * z - b * x
+        return d * x - e * y, e * x + d * y, z
 
-        for axis in range(3):
-            for sign in (-1, 1):
+    def face(axis, sign):
+        def point(u, v):
+            coords = [sign, u, v]
+            return rotate(*(coords[-axis:] + coords[:-axis]))
 
-                def point(u, v, sign=sign, axis=axis):
-                    values = [sign, u, v]
-                    return rotate(*(values[-axis:] + values[:-axis]))
+        nx, ny, nz = point(0, 0)
+        if nz <= 0:
+            return
 
-                nx, ny, nz = point(0, 0)
-                if nz <= 0:
-                    continue
+        def xy(u, v):
+            x, y, _ = point(u, v)
+            return 50 + 27 * x, 50 + 27 * y
 
-                def xy(u, v):
-                    x, y, _ = point(u, v)
-                    return 50 + x * 28, 50 + y * 28
+        light = max(0.0, min(1.0, 0.34 + 0.68 * nz - 0.46 * nx - 0.48 * ny))
+        color = blend("#a56337", "#fff5db", light)
+        corners = [xy(-1, -1), xy(-1, 1), xy(1, 1), xy(1, -1)]
+        p.poly(corners, color)
+        p.line(corners + corners[:1], blend("#d48e4a", "#ffedbc", light), 1.3)
+        # Inset rim and recessed pips.
+        rim = [
+            xy(-0.79, -0.95),
+            xy(0.79, -0.95),
+            xy(0.95, -0.79),
+            xy(0.95, 0.79),
+            xy(0.79, 0.95),
+            xy(-0.79, 0.95),
+            xy(-0.95, 0.79),
+            xy(-0.95, -0.79),
+        ]
+        p.line(rim + rim[:1], blend("#cf8b4e", "#fffef2", light), 0.65)
+        n = sides[axis] if sign > 0 else 7 - sides[axis]
+        dots = [(0, 0)] if n % 2 else []
+        if n >= 2:
+            dots.extend([(-0.55, -0.55), (0.55, 0.55)])
+        if n >= 4:
+            dots.extend([(-0.55, 0.55), (0.55, -0.55)])
+        if n == 6:
+            dots.extend([(-0.55, 0), (0.55, 0)])
+        for x, y in dots:
+            for radius, fill in ((0.19, LIGHT), (0.166, "#b02824" if n == 1 else "#162538")):
+                p.poly(
+                    [
+                        xy(x + radius * math.cos(j * math.pi / 12), y + radius * math.sin(j * math.pi / 12))
+                        for j in range(24)
+                    ],
+                    fill,
+                )
 
-                brightness = min(1, max(0, 0.33 + 0.52 * nz - 0.26 * nx - 0.52 * ny))
-                face = [xy(-1, -1), xy(-1, 1), xy(1, 1), xy(1, -1)]
-                p.poly(face, blend("#9c572c", "#fff8e2", brightness))
-                p.line(face + face[:1], LIGHT, 0.95)
-                n = axis + 1 if sign > 0 else 6 - axis
-                dots = [(0, 0)] if n % 2 else []
-                if n >= 2:
-                    dots += [(-0.55, -0.55), (0.55, 0.55)]
-                if n >= 4:
-                    dots += [(-0.55, 0.55), (0.55, -0.55)]
-                if n == 6:
-                    dots += [(-0.55, 0), (0.55, 0)]
-                for x, y in dots:
-                    p.poly(
-                        [
-                            xy(x + 0.17 * math.cos(j * math.pi / 10), y + 0.17 * math.sin(j * math.pi / 10))
-                            for j in range(20)
-                        ],
-                        "#b52b22" if n == 1 else "#1d2736",
-                    )
-        atlas.paste(cell.resize((160, 160), Image.Resampling.LANCZOS), ((frame % 6) * 160, (frame // 6) * 160))
-    atlas.save(OUT / "roll.png")
+    for axis in range(3):
+        for sign in (-1, 1):
+            face(axis, sign)
+    return cell.resize((ROLL_SIZE, ROLL_SIZE), Image.Resampling.LANCZOS)
+
+
+def motion_sheets():
+    """Short PNG strips keep Tk's image decoding fast even on Tk 9."""
+
+    def write_strip(name, strip):
+        buf = BytesIO()
+        strip.save(buf, format="PNG")
+        archive.writestr(ZipInfo(name), buf.getvalue())
+
+    with ZipFile(OUT / "motion.zip", "w") as archive:
+        for row in range(6 * ROLL_FRAMES // ROLL_COLUMNS):
+            strip = Image.new("RGBA", (ROLL_COLUMNS * ROLL_SIZE, ROLL_SIZE))
+            for col in range(ROLL_COLUMNS):
+                face, frame = divmod(row * ROLL_COLUMNS + col, ROLL_FRAMES)
+                strip.paste(rolling_die(face + 1, frame), (col * ROLL_SIZE, 0))
+            write_strip(f"roll{row}.png", strip)
+
+        for token in range(6):
+            strip = Image.new("RGBA", ((2 * LEAN_STEPS + 1) * PIECE_SIZE, PIECE_SIZE))
+            master = Image.new("RGBA", (500, 500))
+            figurine(Pen(master, 5), token)
+            for lean in range(-LEAN_STEPS, LEAN_STEPS + 1):
+                tilt = master.rotate(-lean * 1.85, center=(250, 400), resample=Image.Resampling.BICUBIC)
+                strip.paste(
+                    tilt.resize((PIECE_SIZE, PIECE_SIZE), Image.Resampling.LANCZOS),
+                    ((lean + LEAN_STEPS) * PIECE_SIZE, 0),
+                )
+            write_strip(f"hop{token}.png", strip)
 
 
 def sheet():
@@ -395,5 +454,5 @@ def sheet():
 if __name__ == "__main__":
     OUT.mkdir(exist_ok=True)
     sheet()
-    roll_sheet()
+    motion_sheets()
     board(json.loads((ROOT / "data/game_data.json").read_text(encoding="utf8")))

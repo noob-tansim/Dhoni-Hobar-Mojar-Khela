@@ -2,9 +2,11 @@
 
 import json
 import tkinter as tk
+from zipfile import ZipFile
 
 from board_view import CLOSE, View
 from common import ROOT, taka
+from motion import LEAN_STEPS, PIECE_SIZE, ROLL_COLUMNS, ROLL_FRAMES, ROLL_SIZE
 
 ART = ROOT / "assets" / "tabletop"
 
@@ -14,17 +16,29 @@ class Atlas:
         self.sheet = tk.PhotoImage(master=master, file=str(ART / "pieces.png"))
         self.sizes = json.loads((ART / "sizes.json").read_text(encoding="utf8"))
         self.cache = {}
-        self.roll = tk.PhotoImage(master=master, file=str(ART / "roll.png"))
+        with ZipFile(ART / "motion.zip") as archive:
 
-    def rolling(self, frame, large):
-        key = ("roll", frame, large)
+            def strip(name):
+                return tk.PhotoImage(master=master, data=archive.read(name), format="png")
+
+            self.roll = [strip(f"roll{i}.png") for i in range(6 * ROLL_FRAMES // ROLL_COLUMNS)]
+            self.hops = [strip(f"hop{i}.png") for i in range(6)]
+
+    def _frame(self, sheet, col, size, step):
+        key = (sheet, col, step)
         if key not in self.cache:
-            step = 1 if large else 2
-            x, y = frame % 6 * 160, frame // 6 * 160
-            image = tk.PhotoImage(master=self.roll, width=160 // step, height=160 // step)
-            image.tk.call(image, "copy", self.roll, "-from", x, y, x + 160, y + 160, "-subsample", step, step)
+            x = col * size
+            image = tk.PhotoImage(master=sheet, width=size // step, height=size // step)
+            image.tk.call(image, "copy", sheet, "-from", x, 0, x + size, size, "-subsample", step, step)
             self.cache[key] = image
         return self.cache[key]
+
+    def rolling(self, value, frame, large):
+        row, col = divmod((value - 1) * ROLL_FRAMES + frame, ROLL_COLUMNS)
+        return self._frame(self.roll[row], col, ROLL_SIZE, 1 if large else 2)
+
+    def hopping(self, token, lean, width):
+        return self._frame(self.hops[token], lean + LEAN_STEPS, PIECE_SIZE, max(1, round(PIECE_SIZE / width)))
 
     def get(self, index, target):
         size = min(self.sizes, key=lambda n: abs(n - target))
