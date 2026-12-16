@@ -63,16 +63,20 @@ class View:
         return None
 
     def occupants(self, tile, count):
-        if count == 1:
-            return [self.point(tile, 0.5, 0.56)]
-        cols = 2 if count <= 4 else 3
-        rows = (count + cols - 1) // cols
-        positions = []
-        for n in range(count):
-            row, col = divmod(n, cols)
-            size = min(cols, count - row * cols)
-            positions.append(self.point(tile, (col + 0.5) / size, (row + 0.5) / rows))
-        return positions
+        # Reserve the upper part of each square for its name. Arrange pieces
+        # along the lower edge, keeping the middle free for the price/owner.
+        x0, _, x1, y1 = bounds(tile)
+        u = (x0 + x1) / 2
+        side = tile // 10
+        if tile % 10:
+            if side in (1, 3):
+                u += -0.013 if side == 1 else 0.013
+            elif side == 2:
+                y1 -= 0.028
+        gap = 0.027 if tile % 10 and side in (0, 2) else 0.034
+        if count <= 2:
+            return [self.project(u + gap * sign, y1 - 0.007) for sign in (1, -1)[:count]]
+        return [self.project(u + (k % 3 - 1) * gap, y1 - 0.006 - (k // 3) * 0.027) for k in range(count)]
 
 
 class SquareView(View):
@@ -84,18 +88,70 @@ class SquareView(View):
     def unproject(self, x, y):
         return 0.5 + (x - self.cx) / self.width, 0.5 + (y - self.cy) / self.width
 
-    def occupants(self, tile, count):
-        # Reserve the upper part of each square for its name. Arrange pieces
-        # along the lower edge, keeping the middle free for the price/owner.
-        x0, _, x1, y1 = bounds(tile)
-        u = (x0 + x1) / 2
-        side = tile // 10
-        if tile % 10:
-            if side in (1, 3):
-                u += -0.013 if side == 1 else 0.013
+
+# All printed positions live on the same unit square as the 40 spaces.
+DECK_WIDTH = 0.17
+DECK_HEIGHT = DECK_WIDTH * 0.59
+DECKS = {"community": (0.276, 0.697), "chance": (0.724, 0.697)}
+TILT_STEPS = 16
+PRINT_WIDTHS = (600, 700, 800, 900, 1000)
+
+
+def print_layout(tiles):
+    """Centers for the ink, including prices replaced by ownership dots."""
+    centers = {"river": (0.5, 0.32)}
+    for deck, (u, v) in DECKS.items():
+        centers[deck] = u, v
+        centers[deck + "_label"] = u, v + 0.087
+    for tile in tiles:
+        i = tile["id"]
+        x0, y0, x1, y1 = bounds(i)
+        side = i // 10
+        if tile["type"] == "property":
+            band = 0.215 * CORNER
+            if side == 0:
+                y0 += band
+            elif side == 1:
+                x1 -= band
             elif side == 2:
-                y1 -= 0.028
-        gap = 0.025 if tile % 10 and side in (0, 2) else 0.034
-        if count <= 2:
-            return [self.project(u + gap * sign, y1 - 0.007) for sign in (1, -1)[:count]]
-        return [self.project(u + (k % 3 - 1) * gap, y1 - 0.006 - (k // 3) * 0.022) for k in range(count)]
+                y1 -= band
+            else:
+                x0 += band
+        x = (x0 + x1) / 2
+        corner = i % 10 == 0
+        wide = side in (1, 3)
+        special = tile.get("motif") and tile["type"] != "property"
+        value = tile.get("price") or tile.get("amount")
+        centers[f"name{i}"] = x, y0 + (y1 - y0) * (0.23 if corner else 0.31 if special else 0.36)
+        if special:
+            centers[f"icon{i}"] = (
+                x - (0.0275 if wide and value else 0),
+                y0 + (y1 - y0) * (0.64 if corner or not wide else 0.70),
+            )
+        if value:
+            centers[f"price{i}"] = x + (0.015 if special and wide else 0), y1 - 0.01625
+    return centers
+
+
+def tilt_sequence(square_width, angled_width):
+    """Both rendering and preloading use these exact sprite keys, including endpoints."""
+    flat = min(1000, max(400, round(square_width / 25) * 25))
+    group = min(PRINT_WIDTHS, key=lambda w: abs(w - square_width - 50))
+    angle = CLOSE if angled_width == CLOSE else group
+    frames = [(flat, 0)]
+    for step in range(1, TILT_STEPS):
+        t = step / TILT_STEPS
+        frames.append((round((group - 50) * (1 - t)), round(angle * t)))
+    frames.append((0, angled_width))
+    return frames
+
+
+def print_frames():
+    """All display and animation sizes used by the desktop client."""
+    for w in range(400, 1001, 25):
+        yield w, 0
+    for w in (*WIDTHS, CLOSE):
+        yield 0, w
+    for w in PRINT_WIDTHS:
+        for end in (w, CLOSE):
+            yield from tilt_sequence(w - 50, end)[1:-1]

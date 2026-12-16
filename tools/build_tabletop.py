@@ -6,16 +6,16 @@ import random
 import sys
 from io import BytesIO
 from pathlib import Path
-from zipfile import ZipFile, ZipInfo
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 from PIL import Image, ImageColor, ImageDraw, ImageFilter
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from board_view import ASPECT, CLOSE, CORNER, STEP, WIDTHS, View
+from board_view import ASPECT, CLOSE, DECK_HEIGHT, DECK_WIDTH, WIDTHS, View, print_frames
 from common import taka
 from gui_art import TOKEN_COLORS
-from motion import LEAN_STEPS, PIECE_SIZE, ROLL_COLUMNS, ROLL_FRAMES, ROLL_SIZE
+from motion import LEAN_STEPS, PIECE_SIZE, ROLL_COLUMNS, ROLL_FRAMES, ROLL_SIZE, SMALL_ROLL_SIZE
 
 OUT = ROOT / "assets" / "tabletop"
 INK, BRASS, LIGHT = "#312334", "#d78c32", "#ffebae"
@@ -112,19 +112,8 @@ def waterfront(p):
     p.poly([(70, -79), (70, -62), (81, -62)], "#d56643")
 
 
-def waterfront_strip():
-    """Render the same river scene separately for the square felt."""
-    image = Image.new("RGBA", (460 * 4, 150 * 4))
-    waterfront(Pen(image, 4, 230, 182))
-    with ZipFile(OUT / "waterfront.zip", "w") as archive:
-        for w in WIDTHS:
-            buf = BytesIO()
-            image.resize((round(w * .46), round(w * .15)), Image.Resampling.LANCZOS).save(buf, "PNG")
-            archive.writestr(ZipInfo(f"{w}.png"), buf.getvalue())
-
-
 def lettering(data):
-    """Shape Bangla before projecting the lettering onto each tile's local axes."""
+    """Project all the printed artwork from the same square layout."""
     import freetype
     import uharfbuzz as hb
     from PIL import ImageChops
@@ -155,55 +144,103 @@ def lettering(data):
             x += pos.x_advance / 64
         return mask.crop(mask.getbbox())
 
-    view = View(1000, 0, 0)
+    # All source artwork is drawn in the square board's axes at 4x resolution.
+    from tools.build_sprites import Surface
+    from gui_art import DECK_STYLE, draw_motif
 
-    def project(tile, text, price):
-        # Local left-to-right runs against play order. Down runs from band to rim.
-        x, y = view.point(tile, 1, 0)
-        ax, ay = view.point(tile, 0, 0)
-        bx, by = view.point(tile, 1, 1)
-        corner = tile % 10 == 0
-        scale = 4
-        width = (72 if corner else 52) * scale
-        height = (10 if price else 14) * scale
-        words = [text] if corner or price else text.split(maxsplit=1)
+    def text_image(words, max_width, height, color):
         lines = [line(word) for word in words]
-        stretch = min(height / max(im.height for im in lines), width / max(im.width for im in lines))
-        row = round(1.22 * height)
-        mask = Image.new("L", (width, row * len(lines)))
+        scale = min(
+            height * 4 / max(im.height for im in lines), max_width * 4 / max(im.width for im in lines)
+        )
+        row = round(1.34 * height * 4)
+        mask = Image.new("L", (round(max(im.width for im in lines) * scale), row * len(lines)))
         for j, im in enumerate(lines):
-            size = round(im.width * stretch), round(im.height * stretch)
+            size = round(im.width * scale), round(im.height * scale)
             mask.paste(
                 im.resize(size, Image.Resampling.LANCZOS),
-                ((width - size[0]) // 2, j * row + (row - size[1]) // 2),
+                ((mask.width - size[0]) // 2, j * row + (row - size[1]) // 2),
             )
-
-        # Inverse affine mapping for Pillow, including the board's foreshortening.
-        depth = view.width * CORNER / math.sqrt(2)
-        side = depth if corner else view.width * STEP / math.sqrt(2)
-        a, c = (ax - x) / side, (ay - y) / side
-        b, d = (bx - x) / depth, (by - y) / depth
-        det = a * d - b * c
-        a, b, c, d = d / det, -b / det, -c / det, a / det
-        mid = 40 * scale
-        matrix = (a, b, mask.width / 2 - mid * (a + b), c, d, mask.height / 2 - mid * (c + d))
-        alpha = mask.transform((2 * mid, 2 * mid), Image.Transform.AFFINE, matrix, Image.Resampling.BICUBIC)
-        image = Image.new("RGBA", alpha.size, "#344960" if price else "#102936")
-        image.putalpha(alpha)
+        image = Image.new("RGBA", mask.size, color)
+        image.putalpha(mask)
         return image
 
-    with ZipFile(OUT / "labels.zip", "w") as archive:
-        for tile in data["tiles"]:
-            value = tile.get("price") or tile.get("amount")
-            for kind, text in (("name", tile["bn"]), ("price", taka(value) if value else None)):
-                if text is None:
-                    continue
-                master = project(tile["id"], text, kind == "price")
-                for w in (*WIDTHS, CLOSE):
-                    size = round(w * 0.08)
-                    buf = BytesIO()
-                    master.resize((size, size), Image.Resampling.LANCZOS).save(buf, format="PNG")
-                    archive.writestr(ZipInfo(f"{w}/{kind}{tile['id']}.png"), buf.getvalue())
+    river = Image.new("RGBA", (460 * 4, 150 * 4))
+    waterfront(Pen(river, 4, 230, 182))
+    art = {"river": river}
+    for deck, (name, motif, _) in DECK_STYLE.items():
+        art[deck + "_label"] = text_image([name], 170, 20, "#ffe3a5")
+        image = Image.new("RGBA", (800, 560))
+        p = Pen(image, 4, 100, 70)
+        draw = ImageDraw.Draw(image)
+        w, h = DECK_WIDTH * 1000, DECK_HEIGHT * 1000
+        for z, pad, fill, edge in [
+            (0.05, 0.085, "#061e28", "#b79158"),
+            (0.08, 0, "#c39564", "#805739"),
+            (0.045, 0, "#ffdf9a", "#fff3cb"),
+            (0, 0, "#21488c" if deck == "community" else "#a12e56", "#fff4ce"),
+            (0, -0.07, None, "#ffe3a5"),
+        ]:
+            a, b = w / 2 + pad * h, h / 2 + pad * h
+            draw.rounded_rectangle([p.xy(-a, -b + z * h), p.xy(a, b + z * h)], 36, fill, edge, 6)
+        for sign in (-1, 1):
+            for offset, radius in [(0.30, 0.055), (0.37, 0.027)]:
+                x, r = sign * w * offset, h * radius
+                p.poly([(x - r, 0), (x, -r), (x + r, 0), (x, r)], "#ffe3a5")
+        draw_motif(Surface(image), motif, 400, 280, h * 0.77 * 4, "#ffe3a5", width=h * 0.035 * 4)
+        art[deck] = image
+    for tile in data["tiles"]:
+        i = tile["id"]
+        corner, wide = i % 10 == 0, i // 10 in (1, 3)
+        words = [tile["bn"]] if corner or wide else tile["bn"].split()
+        art[f"name{i}"] = text_image(
+            words, 119 if corner else 96 if wide else 75, 18 if corner else 15, "#102936"
+        )
+        value = tile.get("price") or tile.get("amount")
+        if value:
+            art[f"price{i}"] = text_image([taka(value)], 54, 12, "#344960")
+        if tile.get("motif") and tile["type"] != "property":
+            size = 54 if corner else 24 if wide else 29
+            icon = Image.new("RGBA", (size * 5, size * 5))
+            draw_motif(Surface(icon), tile["motif"], size * 2.5, size * 2.5, size * 4, "#163441")
+            art[f"icon{i}"] = icon
+
+    def project(image, flat, angle):
+        # The two axis vectors are exactly those used to interpolate tile corners.
+        a, c = View(angle, 0, 0).project(1.5, 0.5)
+        b, d = View(angle, 0, 0).project(0.5, 1.5)
+        a, b, c, d = (a + flat) / 4000, b / 4000, c / 4000, (d + flat) / 4000
+        width = math.ceil(a * image.width - b * image.height) + 2
+        height = math.ceil(c * image.width + d * image.height) + 2
+        det = a * d - b * c
+        a, b, c, d = d / det, -b / det, -c / det, a / det
+        matrix = (
+            a,
+            b,
+            (image.width - a * width - b * height) / 2,
+            c,
+            d,
+            (image.height - c * width - d * height) / 2,
+        )
+        return image.transform(
+            (width * 2, height * 2),
+            Image.Transform.AFFINE,
+            (a / 2, b / 2, matrix[2], c / 2, d / 2, matrix[5]),
+            Image.Resampling.BILINEAR,
+        ).resize((width, height), Image.Resampling.LANCZOS)
+
+    with ZipFile(OUT / "labels.zip", "w") as labels, ZipFile(OUT / "waterfront.zip", "w") as sky:
+        for flat, angle in print_frames():
+            for key, image in art.items():
+                sprite = project(image, flat, angle)
+                buf = BytesIO()
+                if flat and angle:
+                    sprite = sprite.quantize(colors=64, method=Image.Quantize.FASTOCTREE)
+                sprite.save(buf, format="PNG")
+                archive = sky if key == "river" else labels
+                archive.writestr(
+                    ZipInfo(f"{flat}-{angle}/{key}.png"), buf.getvalue(), compress_type=ZIP_DEFLATED
+                )
 
 
 def board(data):
@@ -246,16 +283,6 @@ def board(data):
     ]:
         pts = diamond(radius)
         p.line(pts + pts[:1], color, thick)
-    waterfront(p)
-    for s in (-1, 1):
-        for j in range(3):
-            x = s * (274 - j * 12)
-            p.poly([(x, -4), (x + 6, 0), (x, 4), (x - 6, 0)], "#be914d")
-    for level in range(4):
-        y = 157 + level * 5
-        p.line([(-48 + level * 9, y), (0, y + 15), (48 - level * 9, y)], "#b79255", 1)
-    for x in range(-2, 3):
-        p.poly([(x * 13, 140), (x * 13 + 5, 144), (x * 13, 148), (x * 13 - 5, 144)], "#e0b264")
     view = View(1000, 0, 0)
     for t in data["tiles"]:
         i = t["id"]
@@ -496,6 +523,8 @@ def motion_sheets():
                 face, frame = divmod(row * ROLL_COLUMNS + col, ROLL_FRAMES)
                 strip.paste(rolling_die(face + 1, frame), (col * ROLL_SIZE, 0))
             write_strip(f"roll{row}.png", strip)
+            dims = (ROLL_COLUMNS * SMALL_ROLL_SIZE, SMALL_ROLL_SIZE)
+            write_strip(f"compact{row}.png", strip.resize(dims, Image.Resampling.LANCZOS))
 
         for token in range(6):
             strip = Image.new("RGBA", ((2 * LEAN_STEPS + 1) * PIECE_SIZE, PIECE_SIZE))
@@ -539,5 +568,4 @@ if __name__ == "__main__":
     motion_sheets()
     data = json.loads((ROOT / "data/game_data.json").read_text(encoding="utf8"))
     board(data)
-    waterfront_strip()
     lettering(data)

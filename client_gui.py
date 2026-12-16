@@ -54,7 +54,7 @@ from common import (
 )
 from net_client import NetworkClient, discover_servers
 from soundtrack import Music
-from tabletop import Atlas, Table
+from tabletop import Atlas, Table, token_size
 
 try:                                # Windows only; on other systems the game is simply silent
     import winsound
@@ -1147,7 +1147,7 @@ class GameWindow:
         self.canvas.bind("<Leave>", self.leave_board)
         self.root.bind("<Escape>", self.escape)
         self._draw_table()
-        self.table = Table(self.canvas, self.board_width, mid(), self.atlas, self.pieces, ui)
+        self.table = Table(self.canvas, self.board_width, mid(), self.atlas, ui)
 
         self._build_action_bar()
         self._build_footer()
@@ -1446,7 +1446,7 @@ class GameWindow:
             jobs.append(lambda sz=sz: (cv.create_text(0, 0, text="ক", font=ui(sz)),
                                        cv.create_text(0, 0, text="ক", font=ui(sz, True)),
                                        cv.create_text(0, 0, text="ক", font=disp(sz))))
-        self._warm_jobs = jobs
+        self._warm_jobs = list(self.table.warm_prints()) + jobs
         self._jobs["warm"] = self.root.after(300, self._warm_step)
 
     def _warm_step(self):
@@ -2116,9 +2116,7 @@ class GameWindow:
 
     def _ensure_token(self, p, count, current):
         pid = p["id"]
-        size = self.table.view.width * (.051 if count == 1 else .029 if count == 2 else .022 if count < 5 else .016)
-        if self.table.mode == "square":
-            size = self.table.view.width * (.036 if count == 1 else .029 if count == 2 else .021)
+        size = self.table.view.width * token_size(count)
         image = self.atlas.get(p["token"],size)
         style = (image, current)
         if self.token_styles.get(pid) == style:
@@ -2427,11 +2425,13 @@ class GameWindow:
         cv.itemconfigure("overview", state="hidden" if self.animating() else "normal")
         u, m = self.table.square.width / 800, mid()
         if tumble:
-            large = self.camera and self.canvas_size >= 520
+            width = self.board_width if self.camera and self.canvas_size >= 520 else 0
             for pose, value in zip(tumble, self._final_dice):
-                img = self.atlas.rolling(value, pose.frame, large)
+                img = self.atlas.rolling(value, pose.frame, width)
                 d = img.width()
-                x, y = m + d * pose.x, m + d * (pose.y + 0.19)
+                # Leave both stacks visible by setting the dice along the board's diagonal.
+                x = m + d * pose.x
+                y = m + d * (pose.y + (pose.x * ASPECT if width else 0.19))
                 # The shadow sits on the same diamond plane as the bottom of the die.
                 rx = d * (0.39 - 0.18 * pose.height)
                 ry = rx * ASPECT

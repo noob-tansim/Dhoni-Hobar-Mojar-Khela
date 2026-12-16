@@ -2,16 +2,28 @@
 
 import json
 import tkinter as tk
-from pathlib import Path
 from zipfile import ZipFile
 
-from board_view import CLOSE, CORNER, SquareView, View
-from card_draw import draw_stacks, stack_layout
+from board_view import (
+    CLOSE,
+    CORNER,
+    DECKS,
+    DECK_WIDTH,
+    DECK_HEIGHT,
+    SquareView,
+    View,
+    TILT_STEPS,
+    tilt_sequence,
+    print_layout,
+)
 from common import ROOT, taka
-from motion import LEAN_STEPS, PIECE_SIZE, ROLL_COLUMNS, ROLL_FRAMES, ROLL_SIZE
+from motion import LEAN_STEPS, PIECE_SIZE, ROLL_COLUMNS, ROLL_FRAMES, ROLL_SIZE, SMALL_ROLL_SIZE
 
-MARKER_DEPTH = 0.815
 ART = ROOT / "assets" / "tabletop"
+
+
+def token_size(count):
+    return 0.036 if count == 1 else 0.029 if count == 2 else 0.021 if count < 5 else 0.016
 
 
 class Atlas:
@@ -24,7 +36,9 @@ class Atlas:
             def strip(name):
                 return tk.PhotoImage(master=master, data=archive.read(name), format="png")
 
-            self.roll = [strip(f"roll{i}.png") for i in range(6 * ROLL_FRAMES // ROLL_COLUMNS)]
+            rows = range(6 * ROLL_FRAMES // ROLL_COLUMNS)
+            self.roll = [strip(f"roll{i}.png") for i in rows]
+            self.compact = [strip(f"compact{i}.png") for i in rows]
             self.hops = [strip(f"hop{i}.png") for i in range(6)]
 
     def _frame(self, sheet, col, size, step):
@@ -36,9 +50,11 @@ class Atlas:
             self.cache[key] = image
         return self.cache[key]
 
-    def rolling(self, value, frame, large):
+    def rolling(self, value, frame, width):
         row, col = divmod((value - 1) * ROLL_FRAMES + frame, ROLL_COLUMNS)
-        return self._frame(self.roll[row], col, ROLL_SIZE, 1 if large else 2)
+        if 600 <= width < 900:
+            return self._frame(self.compact[row], col, SMALL_ROLL_SIZE, 1)
+        return self._frame(self.roll[row], col, ROLL_SIZE, 1 if width >= 900 else 2)
 
     def hopping(self, token, lean, width):
         return self._frame(self.hops[token], lean + LEAN_STEPS, PIECE_SIZE, max(1, round(PIECE_SIZE / width)))
@@ -56,27 +72,44 @@ class Atlas:
 
 
 class Table:
-    def __init__(self, canvas, width, center, atlas, motifs, font):
+    def __init__(self, canvas, width, center, atlas, font):
         self.cv, self.width, self.m = canvas, width, center
-        self.atlas, self.motifs, self.font = atlas, motifs, font
+        self.atlas, self.font = atlas, font
         self.plates = {
             w: tk.PhotoImage(master=canvas, file=str(ART / f"board-{w}.png")) for w in (width, CLOSE)
         }
-        with ZipFile(ART / "waterfront.zip") as archive:
-            self.skyline = tk.PhotoImage(master=canvas, data=archive.read(f"{width}.png"), format="png")
-        self.lettering = {}
-        with ZipFile(ART / "labels.zip") as archive:
-            for w in (width, CLOSE):
-                self.lettering[w] = {
-                    Path(name).stem: tk.PhotoImage(master=canvas, data=archive.read(name), format="png")
-                    for name in archive.namelist()
-                    if name.startswith(f"{w}/")
-                }
         self.offset = (0, 0)
         self.square = SquareView(int(min(2 * center, width * 1.04) - 28), center, center)
         self.angled = View(width, center, center)
         self.view = self.square
         self.mode = "square"
+        self.deck_slots = {
+            key: (*self.square.project(*pos), self.square.width * DECK_WIDTH, self.square.width * DECK_HEIGHT)
+            for key, pos in DECKS.items()
+        }
+        # Load only the projections needed for this display and its follow camera.
+        self.tilts = {w: tilt_sequence(self.square.width, w) for w in (width, CLOSE)}
+        frames = {f"{a}-{b}": (a, b) for seq in self.tilts.values() for a, b in seq}
+        self.prints = {frame: {} for frame in frames.values()}
+        for file in ("labels.zip", "waterfront.zip"):
+            with ZipFile(ART / file) as archive:
+                for name in archive.namelist():
+                    prefix, key = name.split("/")
+                    if prefix in frames:
+                        self.prints[frames[prefix]][key[:-4]] = archive.read(name)
+        self.images = {}
+
+    def _images(self, frame):
+        if frame not in self.images:
+            self.images[frame] = {
+                key: tk.PhotoImage(master=self.cv, data=png, format="png")
+                for key, png in self.prints.pop(frame).items()
+            }
+        return self.images[frame]
+
+    def warm_prints(self):
+        for frame in list(self.prints):
+            yield lambda frame=frame: self._images(frame)
 
     @property
     def close(self):
@@ -99,7 +132,6 @@ class Table:
     def _flat_board(self, board):
         cv, v = self.cv, self.square
         tags = ("world", "base")
-        unit = v.width / 800
         outer = v.width / 2
         for inset, fill, edge in [
             (-6, "#63391f", "#e7ac59"),
@@ -117,76 +149,14 @@ class Table:
         for i in range(42, 0, -1):
             t = (i / 42) ** 2
             r = (outer - CORNER * v.width - 10) * i / 42
-            color = "#%02x%02x%02x" % (round(22 - 16*t), round(83 - 40*t), round(86 - 30*t))
-            cv.create_rectangle(m-r, m-r, m+r, m+r, fill=color, outline="", tags=tags)
-        cv.create_image(m, m - .18 * v.width, image=self.skyline, tags=tags)
-        for sign in (-1, 1):
-            for j in range(3):
-                x = m + sign * (.301 - j * .014) * v.width
-                cv.create_polygon(x-4*unit, m, x, m-3*unit, x+4*unit, m, x, m+3*unit, fill="#e0b264", tags=tags)
-        self.deck_slots = draw_stacks(cv, m, v.width, True, self.font)
-        self.price_xy = {}
+            color = "#%02x%02x%02x" % (round(22 - 16 * t), round(83 - 40 * t), round(86 - 30 * t))
+            cv.create_rectangle(m - r, m - r, m + r, m + r, fill=color, outline="", tags=tags)
         for tile in board["tiles"]:
             i = tile["id"]
-            pts = v.polygon(i)
-            cv.create_polygon(pts, fill=self._paper(tile), outline="#806445", tags=tags)
-            x0, y0 = map(min, zip(*pts))
-            x1, y1 = map(max, zip(*pts))
-            corner = i % 10 == 0
-            side = i // 10
+            cv.create_polygon(v.polygon(i), fill=self._paper(tile), outline="#806445", tags=tags)
             if tile["type"] == "property":
                 color = board["groups"][tile["group"]]["color"]
                 cv.create_polygon(v.polygon(i, 0, 0.215), fill=color, outline="#5d4329", tags=tags)
-                band = 0.215 * CORNER * v.width
-                if side == 0:
-                    y0 += band
-                elif side == 1:
-                    x1 -= band
-                elif side == 2:
-                    y1 -= band
-                else:
-                    x0 += band
-            x, y = (x0 + x1) / 2, (y0 + y1) / 2
-            wide = side in (1, 3)
-            special = tile.get("motif") and tile["type"] != "property"
-            name = tile["bn"]
-            if not wide and not corner:
-                name = name.replace(" ", "\n")
-            size = round((16 if corner else 13.5) * unit)
-            family = self.font(9, True)[0]
-            while size > 7 and any(
-                cv.tk.call("font", "measure", (family, -size, "bold"), row) > x1 - x0 - 4
-                for row in name.splitlines()
-            ):
-                size -= 1
-            cv.create_text(
-                x,
-                y0 + (y1 - y0) * (0.23 if corner else 0.31 if special else 0.36),
-                text=name,
-                font=(family, -size, "bold"),
-                justify="center",
-                fill="#17303a",
-                tags=tags,
-            )
-            value = tile.get("price") or tile.get("amount")
-            py = y1 - 13 * unit
-            if special:
-                sy = y0 + (y1 - y0) * (0.64 if corner or not wide else 0.70)
-                scale = 43 if corner else 19 if wide else 23
-                self.motifs.draw(
-                    cv, tile["motif"], x - (22 * unit if wide and value else 0), sy, scale * unit, tags
-                )
-            if value:
-                px = x + (12 * unit if special and wide else 0)
-                self.price_xy[i] = px, py
-                self.prices[i] = cv.create_text(
-                    px,
-                    py,
-                    text=taka(value),
-                    font=(family, -max(8, round(12 * unit)), "bold"),
-                    fill="#395067",
-                    tags=tags,
-                )
 
     def begin_turn(self, board, returning, state, positions, colors):
         """Interpolate the four corners of each tile between the two projections."""
@@ -221,19 +191,6 @@ class Table:
                 color,
                 2,
             )
-        # Keep the skyline and the actual deck backs on the felt as its corners move.
-        self.turn_sky = cv.create_image(0, 0, image=self.skyline, tags="turning")
-        self.sky_path = (dx, self.m + dy - start.width * (.18 if start is self.square else .107),
-                         self.m - end.width * (.18 if returning else .107))
-        self.turn_stacks = {}
-        for deck, target in stack_layout(self.m, end.width, returning).items():
-            tag = "deck_" + deck
-            cv.itemconfigure(tag, state="normal")
-            cv.tag_raise(tag)
-            x, y, w, h = self.deck_slots[deck]
-            origin = x + dx, y + dy, w, h
-            self.turn_stacks[tag] = (origin, target, origin)
-
         for tile in board["tiles"]:
             i = tile["id"]
             polygon(lambda v: v.polygon(i), self._paper(tile), "#896541")
@@ -243,11 +200,22 @@ class Table:
             if owner:
 
                 def marker(v):
-                    x, y = self.price_xy[i] if v is self.square else v.point(i, 0.5, MARKER_DEPTH)
+                    x, y = v.project(*self.anchors[f"price{i}"])
                     r = v.width * 0.006
                     return [(x - r, y), (x, y - r), (x + r, y), (x, y + r)]
 
                 polygon(marker, owner, "#382431")
+
+        self.turn_prints = {}
+        self.turn_frame_key = None
+        self.sequence = self.tilts[start.width][::-1] if returning else self.tilts[end.width]
+        for key, uv in self.anchors.items():
+            if key.startswith("price") and state.get("tiles", {}).get(key[5:], {}).get("owner"):
+                continue
+            x, y = start.project(*uv)
+            ex, ey = end.project(*uv)
+            item = cv.create_image(x + dx, y + dy, tags="turning")
+            self.turn_prints[key] = (item, x + dx, y + dy, ex, ey)
 
         self.turn_tokens = []
         groups = {}
@@ -257,6 +225,7 @@ class Table:
                 groups.setdefault(tile, []).append(player)
         for tile, players in groups.items():
             n = len(players)
+            players.sort(key=lambda player: player["id"])
             for player, (x, y), (ex, ey) in zip(players, start.occupants(tile, n), end.occupants(tile, n)):
                 item = cv.create_image(x + dx, y + dy, tags="turning")
                 self.turn_tokens.append((item, player["token"], x + dx, y + dy, ex, ey, n))
@@ -269,24 +238,23 @@ class Table:
         for item, coords in self.turn_items:
             self.cv.coords(item, *(a + t * delta for a, delta in coords))
 
-        dx, y0, y1 = self.sky_path
-        self.cv.coords(self.turn_sky, self.m + dx * (1 - t), y0 + (y1 - y0) * t)
-        for tag, (origin, target, previous) in self.turn_stacks.items():
-            x, y, w, h = previous
-            current = tuple(a + (b - a) * t for a, b in zip(origin, target))
-            self.cv.scale(tag, x, y, current[2] / w, current[3] / h)
-            self.cv.move(tag, current[0] - x, current[1] - y)
-            self.turn_stacks[tag] = (origin, target, current)
-
         start, end = self.turn_widths
+        frame = self.sequence[round(t * TILT_STEPS)]
+        sprites = self._images(frame)
+        for key, (item, x, y, ex, ey) in self.turn_prints.items():
+            self.cv.coords(item, x + (ex - x) * t, y + (ey - y) * t)
+            if frame != self.turn_frame_key:
+                self.cv.itemconfigure(item, image=sprites[key])
+        self.turn_frame_key = frame
         width = start + (end - start) * t
         for item, token, x, y, ex, ey, n in self.turn_tokens:
-            image = self.atlas.get(token, width * (0.043 if n == 1 else 0.024))
+            image = self.atlas.get(token, width * token_size(n))
             self.cv.itemconfigure(item, image=image)
             self.cv.coords(item, x + (ex - x) * t, y + (ey - y) * t - image.height() * 0.32)
 
     def end_turn(self):
         self.cv.delete("turning")
+        self.turn_prints = {}
         self.turn_items = []
         self.turn_tokens = []
 
@@ -297,33 +265,21 @@ class Table:
         self.mode = mode
         self.marked = {}
         self.prices = {}
+        tags = ("world", "base")
         if mode == "square":
             self.view = self.square
             self._flat_board(board)
-            return
-        self.view = View(CLOSE, self.m, self.m) if self.close else self.angled
-        w = self.view.width
-        tags = ("world", "base")
-        cv.create_image(self.m, self.m, image=self.plates[w], tags=tags)
-        self.deck_slots = draw_stacks(cv, self.m, w, False, self.font)
-        unit = w / 1000
-        labels = self.lettering[w]
-        for tile in board["tiles"]:
-            i = tile["id"]
-            corner = i % 10 == 0
-            if tile["type"] != "property" and tile.get("motif"):
-                x, y = self.surface(i, 0.42 if corner else 0.16)
-                self.motifs.draw(cv, tile["motif"], x, y, (34 if corner else 19) * unit, tags)
-            cv.create_image(*self.surface(i, 0.77 if corner else 0.49), image=labels[f"name{i}"], tags=tags)
-            if f"price{i}" in labels:
-                self.prices[i] = cv.create_image(
-                    *self.surface(i, MARKER_DEPTH), image=labels[f"price{i}"], tags=tags
-                )
-
-    def surface(self, tile, depth):
-        """Center across the tile, measured from the inner band toward the rim."""
-        x, y = self.view.point(tile, 0.5, depth)
-        return x, y - self.view.width * 0.004
+            frame = self.tilts[self.width][0]
+        else:
+            self.view = View(CLOSE, self.m, self.m) if self.close else self.angled
+            cv.create_image(self.m, self.m, image=self.plates[self.view.width], tags=tags)
+            frame = (0, self.view.width)
+        self.anchors = print_layout(board["tiles"])
+        sprites = self._images(frame)
+        for key, uv in self.anchors.items():
+            item = cv.create_image(*self.view.project(*uv), image=sprites[key], tags=tags)
+            if key.startswith("price"):
+                self.prices[int(key[5:])] = item
 
     def update(self, state, colors, show_focus=True):
         cv, v = self.cv, self.view
@@ -343,7 +299,7 @@ class Table:
             if i in self.prices:
                 cv.itemconfigure(self.prices[i], state="hidden" if owner else "normal")
             if owner:
-                x, y = self.price_xy[i] if self.mode == "square" else self.surface(i, MARKER_DEPTH)
+                x, y = v.project(*self.anchors[f"price{i}"])
                 r = 5.5 * unit
                 cv.create_oval(
                     x - r,

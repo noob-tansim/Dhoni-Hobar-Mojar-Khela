@@ -12,7 +12,7 @@ from zipfile import ZipFile
 
 import menu
 import motion
-from board_view import CLOSE, WIDTHS
+from board_view import CLOSE, WIDTHS, SquareView, View, print_layout, print_frames, tilt_sequence
 from common import ROOT
 from soundtrack import Music
 from tabletop import ART, Table
@@ -46,6 +46,10 @@ class DesktopTest(unittest.TestCase):
             self.assertEqual(extra, 0)
             for i in range(rows):
                 self.assertEqual(
+                    dimensions(f"compact{i}.png", archive),
+                    (motion.ROLL_COLUMNS * motion.SMALL_ROLL_SIZE, motion.SMALL_ROLL_SIZE),
+                )
+                self.assertEqual(
                     dimensions(f"roll{i}.png", archive),
                     (motion.ROLL_COLUMNS * motion.ROLL_SIZE, motion.ROLL_SIZE),
                 )
@@ -55,23 +59,45 @@ class DesktopTest(unittest.TestCase):
                     ((motion.LEAN_STEPS * 2 + 1) * motion.PIECE_SIZE, motion.PIECE_SIZE),
                 )
 
-        with ZipFile(ART / "waterfront.zip") as archive:
-            for w in WIDTHS:
-                self.assertEqual(dimensions(f"{w}.png", archive), (round(w * .46), round(w * .15)))
-
         for w in (*WIDTHS, CLOSE):
             self.assertEqual(dimensions(f"board-{w}.png"), (round(w * 1.04), round(w * 0.74)))
 
     def test_projected_labels_at_every_board_scale(self):
         tiles = json.loads((ROOT / "data/game_data.json").read_text(encoding="utf8"))["tiles"]
-        with ZipFile(ART / "labels.zip") as archive:
-            for width in (*WIDTHS, CLOSE):
-                for tile in tiles:
-                    for kind in ("name", "price"):
-                        if kind == "price" and not (tile.get("price") or tile.get("amount")):
-                            continue
-                        png = archive.read(f"{width}/{kind}{tile['id']}.png")
-                        self.assertEqual(struct.unpack(">II", png[16:24]), (round(width * 0.08),) * 2)
+        anchors = print_layout(tiles)
+        frames = set(print_frames())
+        with ZipFile(ART / "labels.zip") as labels, ZipFile(ART / "waterfront.zip") as sky:
+            for flat, angle in frames:
+                for key in anchors:
+                    archive = sky if key == "river" else labels
+                    png = archive.read(f"{flat}-{angle}/{key}.png")
+                    self.assertTrue(png.startswith(b"\x89PNG"))
+                    self.assertTrue(all(struct.unpack(">II", png[16:24])))
+        for width in WIDTHS:
+            for target in (width, CLOSE):
+                self.assertTrue(set(tilt_sequence(width - 50, target)) <= frames)
+
+    def test_print_and_piece_positions_are_fixed_on_the_board(self):
+        tiles = json.loads((ROOT / "data/game_data.json").read_text(encoding="utf8"))["tiles"]
+        anchors = print_layout(tiles)
+        square = SquareView(552, 290, 290)
+        for width in (600, CLOSE):
+            angled = View(width, 290, 290)
+            for key, uv in anchors.items():
+                if key.startswith("name"):
+                    self.assertEqual(angled.hit(*angled.project(*uv)), int(key[4:]))
+            for deck in ("community", "chance"):
+                x, y = angled.project(*anchors[deck])
+                lx, ly = angled.project(*anchors[deck + "_label"])
+                self.assertLess(lx, x)
+                self.assertGreater(ly, y)
+            for i in range(40):
+                for count in range(1, 7):
+                    for p, q in zip(square.occupants(i, count), angled.occupants(i, count)):
+                        u, v = square.unproject(*p)
+                        x, y = angled.project(u, v)
+                        self.assertAlmostEqual(x, q[0])
+                        self.assertAlmostEqual(y, q[1])
 
     def test_dice_drop_and_settle(self):
         for die in (0, 1):

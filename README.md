@@ -16,11 +16,11 @@ Run `python client_gui.py` or double-click `demo_local.bat`. The launcher uses t
 4. The fixed square match window shows every player’s cash at the top. The active player’s tab expands and gets a gold border. Click the strip for player details. Open chat, history, statistics or connection details from the bottom bar.
 5. Press **Esc** to close an open panel, finish an animation or open **মেনু** when the board is still. The server clock continues. Returning home ends local practice or disconnects you from a LAN room.
 
-| Full board | Following a roll |
-| --- | --- |
-| [![Tabletop view](docs/screens/tabletop.png)](docs/screens/tabletop.png) | [![Camera close-up](docs/screens/follow.png)](docs/screens/follow.png) |
+| Full board | Dice roll | Following the piece |
+| --- | --- | --- |
+| [![Tabletop view](docs/screens/tabletop.png)](docs/screens/tabletop.png) | [![Tilted board](docs/screens/tilted.png)](docs/screens/tilted.png) | [![Camera close-up](docs/screens/follow.png)](docs/screens/follow.png) |
 
-Choose **পাশা ফেলুন** in the center of the square board. The board tilts for the throw, follows the piece and returns to the square view for purchases, deeds and the next turn. Turn off automatic close-ups in Settings to stay on the square board. Hover over a tile to preview its deed or click it for details.
+Choose **পাশা ফেলুন** in the center of the square board. The decks, skyline and tile lettering turn with the board. The camera tilts for the throw, follows the piece and returns to the square view for purchases, deeds and the next turn. Turn off automatic close-ups in Settings to stay on the square board. Hover over a tile to preview its deed or click it for details.
 
 The [two decks](docs/screens/card.png) sit below the riverfront. **ভাগ্য পরীক্ষা** (Community Chest) is on the left and **সুযোগ গ্রহণ** (Chance) is on the right. When you land on a card space, the top card lifts from its stack and flips over. Click the face to continue or wait three seconds. If the card moves your piece, the move follows the reveal.
 

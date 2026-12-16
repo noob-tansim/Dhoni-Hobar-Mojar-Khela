@@ -24,42 +24,6 @@ def _back(cv, deck, x, y, w, h, tags):
     art.draw_motif(cv, motif, x, y, h * 0.77, gold, tags, width=max(1.5, h * 0.035))
 
 
-def stack_layout(m, width, square):
-    """Top card center and size on the two board projections."""
-    w = width * (0.17 if square else 0.112)
-    h = w * 0.59 * (1 if square else 0.68)
-    y = m + width * (0.197 if square else 0)
-    dx = width * (0.224 if square else 0.253)
-    return {"community": (m - dx, y, w, h), "chance": (m + dx, y, w, h)}
-
-
-def draw_stacks(cv, m, width, square, font):
-    """Paint the stacks and return their geometry in board coordinates."""
-    slots = stack_layout(m, width, square)
-    for deck, (x, y, w, h) in slots.items():
-        tags = ("world", "base", "deck_" + deck)
-        for z, pad, fill, outline in [
-            (0.05, 0.085, "#061e28", "#b79158"),
-            (0.08, 0, "#c39564", "#805739"),
-            (0.045, 0, "#ffdf9a", "#fff3cb"),
-        ]:
-            a, b = w / 2 + pad * h, h / 2 + pad * h
-            art.rounded_rect(
-                cv, x - a, y - b + z * h, x + a, y + b + z * h, h * 0.1, fill=fill, outline=outline, tags=tags
-            )
-        _back(cv, deck, x, y, w, h, tags)
-        if square:
-            cv.create_text(
-                x,
-                y + 0.087 * width,
-                text=art.DECK_STYLE[deck][0],
-                fill="#ffe3a5",
-                font=font(max(8, round(0.018 * width)), True),
-                tags=("world", "base"),
-            )
-    return slots
-
-
 def _ease(t):
     t = max(0, min(t, 1))
     return t * t * (3 - 2 * t)
