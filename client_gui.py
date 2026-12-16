@@ -2184,18 +2184,20 @@ class GameWindow:
         self._layout_center()
         self._raise_overlays()
 
-    def _turn_board(self, returning, dice=None):
+    def _turn_board(self, returning, dice=None, focus_pid=None):
         """Animate the board perimeter. Keep the server clock and network poll running."""
         self._turning = True
         self.leave_board(None)
         self.canvas.delete("landing", "fair", "dice")
         self._keys.pop("dice", None)
-        self.table.begin_turn(self.board, returning, self.state, self.anim_pos, self.token_colors())
+        focus = self.tok_xy[focus_pid] if focus_pid is not None else None
+        duration = motion.FOCUS_MS if focus is not None else motion.TURN_MS
+        self.table.begin_turn(self.board, returning, self.state, self.anim_pos, self.token_colors(), focus)
         self._layout_center()
         start = time.monotonic()
 
         def frame():
-            t = min(1, (time.monotonic() - start) * 1000 / motion.TURN_MS)
+            t = min(1, (time.monotonic() - start) * 1000 / duration)
             self.table.turn_frame(t)
             if t < 1:
                 self._anim_job = self.root.after(FRAME_MS, frame)
@@ -2203,14 +2205,38 @@ class GameWindow:
             self._anim_job = None
             self.table.end_turn()
             self._turning = False
-            if returning and self._next_is_card():
-                self._camera_view("square")
-                self._anim_next_square()
+            if focus_pid is not None:
+                self._camera_view("follow")
+                self._focus_player(focus_pid)
             elif returning:
                 self._finish_animation()
             else:
                 self._camera_view("throw")
                 self._start_tumble(dice)
+
+        frame()
+
+    def _focus_player(self, pid):
+        self.table.follow(*self.tok_xy[pid], self.board["tiles"][self.anim_pos[pid]])
+        self._raise_overlays()
+        self._anim_job = self.root.after(motion.FOCUS_HOLD_MS, self._anim_next_square)
+
+    def _pan_to(self, point, callback):
+        """Pan across the tilted board, preserving the current zoom and all token positions."""
+        self.canvas.delete("landing")
+        x, y = (self.table.m - offset for offset in self.table.offset)
+        tx, ty = point
+        start = time.monotonic()
+
+        def frame():
+            t = min(1, (time.monotonic() - start) * 1000 / motion.PAN_MS)
+            t = t * t * (3 - 2 * t)
+            self.table.pan_to(x + (tx - x) * t, y + (ty - y) * t)
+            if t < 1:
+                self._anim_job = self.root.after(FRAME_MS, frame)
+            else:
+                self._anim_job = None
+                callback()
 
         frame()
 
@@ -2277,15 +2303,17 @@ class GameWindow:
             return
         pid, path = self.anim_queue[0]
         if pid is None:
-            if self.table.mode != "square":
-                self._turn_board(True)
+            if self.table.close:
+                point = self.table.view.project(*self.table.anchors[path["deck"]])
+                self._pan_to(point, lambda: self.show_card(path))
             else:
                 self.show_card(path)
             return
-        if self.camera and not self.table.close:
-            self._camera_view("follow")
         if pid not in self.tok_xy:
             self._finish_animation()
+            return
+        if self.camera and not self.table.close:
+            self._turn_board(False, focus_pid=pid)
             return
         self._ensure_token(self.player(pid), 1, True)
         self.canvas.tag_raise(f"p{pid}")
@@ -2493,7 +2521,8 @@ class GameWindow:
         if not e.get("moves_piece") and len(effects) == 1 and effects[0]["kind"] in ("collect", "pay"):
             card["amount"] = effects[0].get("amount")
         cv = self.canvas
-        draw = card_draw.Draw(cv, deck, self.table.deck_slots[deck], mid(), self.table.square.width, card, FONTS)
+        draw = card_draw.Draw(cv, deck, self.table.deck_slot(deck), mid(), self.table.square.width,
+                              card, FONTS, tilted=self.table.close)
         start = time.monotonic()
 
         def frame():
@@ -2517,9 +2546,13 @@ class GameWindow:
             self._anim_job = None
         self.canvas.delete("cardpop")
         if len(self.anim_queue) == 1:
-            self._finish_animation()
+            self._return_to_board()
+            return
+        self.anim_queue.pop(0)
+        pid, _ = self.anim_queue[0]
+        if self.table.close and pid is not None:
+            self._pan_to(self.tok_xy[pid], lambda: self._focus_player(pid))
         else:
-            self.anim_queue.pop(0)
             self._anim_next_square()
 
     def fly_money(self, frm, to, amount):

@@ -3,9 +3,10 @@
 import math
 
 import gui_art as art
+from board_view import ASPECT
 
 LIFT_MS = 510
-FLIP_MS = 620
+FLIP_MS = 830
 DRAW_MS = LIFT_MS + FLIP_MS
 FACE_W, FACE_H = 0.47, 0.30
 
@@ -32,8 +33,11 @@ def _ease(t):
 class Draw:
     """Project each side from its original coordinates to avoid cumulative distortion."""
 
-    def __init__(self, cv, deck, slot, center, width, card, fonts):
+    def __init__(self, cv, deck, slot, center, width, card, fonts, tilted=False):
         self.cv, self.slot, self.m = cv, slot, center
+        self.tilted = tilted
+        if tilted:
+            width = max(width, 730)
         self.w, self.h = width * FACE_W, width * FACE_H
         self.y = center - width * 0.027
         self.shadow = art.rounded_rect(
@@ -51,6 +55,16 @@ class Draw:
         art.draw_card_face(
             cv, deck, card, -self.w / 2, -self.h / 2, self.w, self.h, fonts, ("cardpop", "cardfront")
         )
+        # Preserve the shaped Bangla strings and their original type sizes. Animate
+        # the anchors in card space, with the line widths shrinking with the paper.
+        self.ink = {}
+        for item in cv.find_withtag("cardfront"):
+            if cv.type(item) == "text":
+                font = cv.itemcget(item, "font")
+                def option(key):
+                    return cv.tk.call("font", "configure", font, key)
+                self.ink[item] = (cv.coords(item), option("-family"), abs(int(option("-size"))),
+                                  option("-weight"), float(cv.itemcget(item, "width")))
         self.shapes = {}
         for side in ("cardback", "cardfront"):
             self.shapes[side] = [
@@ -61,16 +75,6 @@ class Draw:
 
     def frame(self, elapsed):
         cv, m = self.cv, self.m
-        if elapsed >= DRAW_MS:
-            cv.delete("cardback")
-            cv.delete(self.shadow)
-            # Restore the native text and geometry together once the paper is flat.
-            for item, coords in self.shapes["cardfront"]:
-                cv.coords(item, *coords)
-            cv.move("cardfront", m, self.y)
-            cv.addtag_withtag("revealed", "cardfront")
-            cv.itemconfigure("cardfront", state="normal")
-            return True
         sx, sy, sw, sh = self.slot
         lift = _ease(elapsed / LIFT_MS)
         angle = math.pi * _ease((elapsed - LIFT_MS) / FLIP_MS)
@@ -83,14 +87,29 @@ class Draw:
         depth = math.copysign(math.sin(angle), cosine) / (self.w * 2)
         if side == "cardfront":
             cv.delete("cardback")
+        tilt = (1 - lift) if self.tilted else 0
+        # Interpolate the two basis vectors of the deck into the upright card.
+        ax, bx = scale_x * (1 - tilt / 2), -scale_y * tilt / 2
+        ay, by = scale_x * tilt * ASPECT / 2, scale_y * (1 - tilt * (1 - ASPECT / 2))
         for layer in ("shadow", side):
             dy = self.h * 0.09 * lift * (1 + cosine) / 2 if layer == "shadow" else 0
             for item, coords in self.shapes[layer]:
                 points = []
                 for x, y in zip(coords[::2], coords[1::2]):
                     k = 1 / (1 + x * depth)
-                    points.extend((cx + x * scale_x * k * abs(cosine), cy + y * scale_y * k + dy))
+                    points.extend((cx + (x * ax + y * bx) * k * abs(cosine), cy + (x * ay + y * by) * k + dy))
                 cv.coords(item, *points)
                 if layer == "cardfront":
                     cv.itemconfigure(item, state="normal")
+        if side == "cardfront" and abs(cosine) > .035:
+            for item, ((x, y), family, px, weight, wrap) in self.ink.items():
+                k = 1 / (1 + x * depth)
+                scale = abs(cosine) * k
+                cv.coords(item, cx + x * scale, cy + y * k)
+                cv.itemconfigure(item, font=(family, -max(1, round(px * scale)), weight),
+                                 width=round(wrap * scale), state="normal")
+        if elapsed >= DRAW_MS:
+            cv.delete(self.shadow)
+            cv.addtag_withtag("revealed", "cardfront")
+            return True
         return False

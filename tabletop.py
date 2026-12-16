@@ -13,6 +13,7 @@ from board_view import (
     SquareView,
     View,
     TILT_STEPS,
+    WIDTHS,
     tilt_sequence,
     print_layout,
 )
@@ -90,6 +91,13 @@ class Table:
         # Load only the projections needed for this display and its follow camera.
         self.tilts = {w: tilt_sequence(self.square.width, w) for w in (width, CLOSE)}
         frames = {f"{a}-{b}": (a, b) for seq in self.tilts.values() for a, b in seq}
+        # The push toward the player keeps the board at its settled angle.
+        zoom_widths = (*[w for w in WIDTHS if w >= width], CLOSE)
+        self.zoom = [
+            (0, min(zoom_widths, key=lambda w: abs(w - (width + (CLOSE-width)*step/TILT_STEPS))))
+            for step in range(TILT_STEPS + 1)
+        ]
+        frames.update({f"{a}-{b}": (a, b) for a, b in self.zoom})
         self.prints = {frame: {} for frame in frames.values()}
         for file in ("labels.zip", "waterfront.zip"):
             with ZipFile(ART / file) as archive:
@@ -158,13 +166,21 @@ class Table:
                 color = board["groups"][tile["group"]]["color"]
                 cv.create_polygon(v.polygon(i, 0, 0.215), fill=color, outline="#5d4329", tags=tags)
 
-    def begin_turn(self, board, returning, state, positions, colors):
+    def begin_turn(self, board, returning, state, positions, colors, focus=None):
         """Interpolate the four corners of each tile between the two projections."""
         cv = self.cv
         cv.itemconfigure("world", state="hidden")
         self.turn_items = []
         start = self.view
-        end = self.square if returning else self.angled
+        if focus is not None:
+            # Place the stationary token at screen center in the final projection.
+            u, v = start.unproject(*focus)
+            x, y = View(CLOSE, 0, 0).project(u, v)
+            end = View(CLOSE, self.m - x, self.m - y)
+            self.sequence = self.zoom if self.mode == "throw" else self.tilts[CLOSE]
+        else:
+            end = self.square if returning else self.angled
+            self.sequence = self.tilts[start.width][::-1] if returning else self.tilts[end.width]
         dx, dy = self.offset
 
         def polygon(points, fill, outline, width=1):
@@ -208,7 +224,6 @@ class Table:
 
         self.turn_prints = {}
         self.turn_frame_key = None
-        self.sequence = self.tilts[start.width][::-1] if returning else self.tilts[end.width]
         for key, uv in self.anchors.items():
             if key.startswith("price") and state.get("tiles", {}).get(key[5:], {}).get("owner"):
                 continue
@@ -333,11 +348,21 @@ class Table:
             cv.move(tag, *self.offset)
         cv.tag_raise("tok")
 
-    def follow(self, x, y, tile):
+    def deck_slot(self, deck):
+        if not self.close:
+            return self.deck_slots[deck]
+        x, y = self.view.project(*DECKS[deck])
+        dx, dy = self.offset
+        return x + dx, y + dy, self.view.width * DECK_WIDTH, self.view.width * DECK_HEIGHT
+
+    def pan_to(self, x, y):
         # World coordinates remain stable for tweens. Only the canvas group moves.
         dx, dy = round(self.m - x), round(self.m - y)
         self.cv.move("world", dx - self.offset[0], dy - self.offset[1])
         self.offset = dx, dy
+
+    def follow(self, x, y, tile):
+        self.pan_to(x, y)
         if self.cv.find_withtag("landing"):
             self.cv.itemconfigure("landing-name", text=self.caption(tile))
             return

@@ -347,7 +347,8 @@ class Game:
     # ------------------------------------------------------------------ cards
     def _draw_card(self, p: Player, deck_name: str, dice_total: int):
         deck = self.decks[deck_name]
-        card = deck.pop(0)
+        # Choose on the server at draw time, even when resuming a saved deck.
+        card = deck.pop(self.rng.randrange(len(deck)))
         self._stat(p.id, "cards_drawn")
         deck_bn = "সুযোগ গ্রহণ" if deck_name == "chance" else "ভাগ্য পরীক্ষা"
         self._emit("card", f"{deck_bn}: {card['bn']}", f"{deck_name.title()}: {card['en']}",
@@ -356,7 +357,7 @@ class Game:
         if a == "jail_free":
             p.jail_cards.append({"deck": deck_name, **card})    # leaves the deck until used
             return
-        deck.append(card)                                        # back to the bottom
+        deck.append(card)                                        # eligible for the next draw
         if a == "advance_to":
             self._move_to(p, card["target"], dice_total)
         elif a == "nearest_rail":
