@@ -81,7 +81,7 @@ _NOTE_WORDS = {1: "এক টাকা", 5: "পাঁচ টাকা", 10: "�
 
 DECK_STYLE = {
     # deck -> (Bangla name, motif, ink colour); colours are group colours
-    "chance": ("সুযোগ গ্রহণ", "question", "#E754A0"),
+    "chance": ("সুযোগ গ্রহণ", "question", "#A12E56"),
     "community": ("ভাগ্য পরীক্ষা", "chest", "#1E3A8A"),
 }
 

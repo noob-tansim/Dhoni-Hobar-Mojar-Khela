@@ -55,6 +55,10 @@ class DesktopTest(unittest.TestCase):
                     ((motion.LEAN_STEPS * 2 + 1) * motion.PIECE_SIZE, motion.PIECE_SIZE),
                 )
 
+        with ZipFile(ART / "waterfront.zip") as archive:
+            for w in WIDTHS:
+                self.assertEqual(dimensions(f"{w}.png", archive), (round(w * .46), round(w * .15)))
+
         for w in (*WIDTHS, CLOSE):
             self.assertEqual(dimensions(f"board-{w}.png"), (round(w * 1.04), round(w * 0.74)))
 

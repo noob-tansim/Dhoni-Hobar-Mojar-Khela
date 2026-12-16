@@ -6,6 +6,7 @@ from pathlib import Path
 from zipfile import ZipFile
 
 from board_view import CLOSE, CORNER, SquareView, View
+from card_draw import draw_stacks, stack_layout
 from common import ROOT, taka
 from motion import LEAN_STEPS, PIECE_SIZE, ROLL_COLUMNS, ROLL_FRAMES, ROLL_SIZE
 
@@ -61,6 +62,8 @@ class Table:
         self.plates = {
             w: tk.PhotoImage(master=canvas, file=str(ART / f"board-{w}.png")) for w in (width, CLOSE)
         }
+        with ZipFile(ART / "waterfront.zip") as archive:
+            self.skyline = tk.PhotoImage(master=canvas, data=archive.read(f"{width}.png"), format="png")
         self.lettering = {}
         with ZipFile(ART / "labels.zip") as archive:
             for w in (width, CLOSE):
@@ -102,13 +105,26 @@ class Table:
             (-6, "#63391f", "#e7ac59"),
             (-2, "#d6a25e", "#fff3bf"),
             (0, "#103b40", "#6e462a"),
-            (CORNER * v.width + 5, "#0a3036", "#c4914d"),
-            (CORNER * v.width + 9, "#0d3439", "#386161"),
+            (CORNER * v.width + 3, "#103b40", "#d78c32"),
+            (CORNER * v.width + 6, "#103b40", "#f6c574"),
+            (CORNER * v.width + 9, "#0d3439", "#925938"),
         ]:
             r = outer - inset
             cv.create_rectangle(
                 self.m - r, self.m - r, self.m + r, self.m + r, fill=fill, outline=edge, tags=tags
             )
+        m = self.m
+        for i in range(42, 0, -1):
+            t = (i / 42) ** 2
+            r = (outer - CORNER * v.width - 10) * i / 42
+            color = "#%02x%02x%02x" % (round(22 - 16*t), round(83 - 40*t), round(86 - 30*t))
+            cv.create_rectangle(m-r, m-r, m+r, m+r, fill=color, outline="", tags=tags)
+        cv.create_image(m, m - .18 * v.width, image=self.skyline, tags=tags)
+        for sign in (-1, 1):
+            for j in range(3):
+                x = m + sign * (.301 - j * .014) * v.width
+                cv.create_polygon(x-4*unit, m, x, m-3*unit, x+4*unit, m, x, m+3*unit, fill="#e0b264", tags=tags)
+        self.deck_slots = draw_stacks(cv, m, v.width, True, self.font)
         self.price_xy = {}
         for tile in board["tiles"]:
             i = tile["id"]
@@ -205,6 +221,19 @@ class Table:
                 color,
                 2,
             )
+        # Keep the skyline and the actual deck backs on the felt as its corners move.
+        self.turn_sky = cv.create_image(0, 0, image=self.skyline, tags="turning")
+        self.sky_path = (dx, self.m + dy - start.width * (.18 if start is self.square else .107),
+                         self.m - end.width * (.18 if returning else .107))
+        self.turn_stacks = {}
+        for deck, target in stack_layout(self.m, end.width, returning).items():
+            tag = "deck_" + deck
+            cv.itemconfigure(tag, state="normal")
+            cv.tag_raise(tag)
+            x, y, w, h = self.deck_slots[deck]
+            origin = x + dx, y + dy, w, h
+            self.turn_stacks[tag] = (origin, target, origin)
+
         for tile in board["tiles"]:
             i = tile["id"]
             polygon(lambda v: v.polygon(i), self._paper(tile), "#896541")
@@ -240,6 +269,15 @@ class Table:
         for item, coords in self.turn_items:
             self.cv.coords(item, *(a + t * delta for a, delta in coords))
 
+        dx, y0, y1 = self.sky_path
+        self.cv.coords(self.turn_sky, self.m + dx * (1 - t), y0 + (y1 - y0) * t)
+        for tag, (origin, target, previous) in self.turn_stacks.items():
+            x, y, w, h = previous
+            current = tuple(a + (b - a) * t for a, b in zip(origin, target))
+            self.cv.scale(tag, x, y, current[2] / w, current[3] / h)
+            self.cv.move(tag, current[0] - x, current[1] - y)
+            self.turn_stacks[tag] = (origin, target, current)
+
         start, end = self.turn_widths
         width = start + (end - start) * t
         for item, token, x, y, ex, ey, n in self.turn_tokens:
@@ -267,6 +305,7 @@ class Table:
         w = self.view.width
         tags = ("world", "base")
         cv.create_image(self.m, self.m, image=self.plates[w], tags=tags)
+        self.deck_slots = draw_stacks(cv, self.m, w, False, self.font)
         unit = w / 1000
         labels = self.lettering[w]
         for tile in board["tiles"]:

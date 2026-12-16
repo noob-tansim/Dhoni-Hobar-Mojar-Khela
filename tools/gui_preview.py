@@ -303,14 +303,15 @@ def sc_card(root, data, args):
     win = new_window(root, args)
     players = midgame_players()
     players[0]["pos"] = 22
+    players[0]["cash"] += 50
     feed(win, welcome(data, 1), *history(),
          make_state(data, midgame_players(), OWNERS, phase="roll", current=1, turn_left=55),
          events(ev("dice", "রহিম ছক্কা চাললেন: ৫ + ৪", pid=1, dice=[5, 4]),
                 ev("move", "রহিম ৯ ঘর এগিয়ে 'সুযোগ'-এ গেলেন", pid=1, frm=13, to=22),
-                ev("card", "সুযোগ গ্রহণ: ব্যাংক আপনাকে ৳১৫০ লভ্যাংশ দিচ্ছে।", pid=1, card="S07", deck="chance"),
-                ev("collect", "রহিম ব্যাংক থেকে ৳১৫০ পেলেন (কার্ড)", to=1, amount=150), proof(True)),
+                ev("card", "সুযোগ গ্রহণ: ব্যাংক আপনাকে ৳৫০ লভ্যাংশ দিয়েছে।", pid=1, card="S07", deck="chance"),
+                ev("collect", "রহিম ব্যাংক থেকে ৳৫০ পেলেন (কার্ড)", to=1, amount=50), proof(True)),
          make_state(data, players, OWNERS, phase="act", current=1, last_dice=[5, 4], turn_left=50))
-    wait_for_landing(root, win)
+    wait_for_card(root, win)
     return [("card", root)]
 
 
@@ -518,7 +519,15 @@ def grab(widget, path: Path):
     print(f"saved {path}  ({x1 - x0}x{y1 - y0} logical px, window {top.winfo_width()}x{top.winfo_height()})")
 
 
-def wait_for_landing(root, win, timeout=16):
+def wait_for_card(root, win, timeout=16):
+    until = time.monotonic() + timeout
+    while not win.canvas.find_withtag("revealed"):
+        if time.monotonic() > until:
+            raise RuntimeError("the card face did not appear")
+        pump(root, .02)
+
+
+def wait_for_landing(root, win, timeout=25):
     pump(root, .1)  # allow queued events to start the animation
     until = time.monotonic() + timeout
     while win.animating() and time.monotonic() < until:
@@ -613,6 +622,34 @@ def selftest(args) -> int:
             fails.append(f"unexpected impact sounds: {cues}")
         if win.table.mode != "square" or win.tok_xy != win._targets():
             fails.append("overview-only move left a misplaced piece")
+        # Chance on 36 can send a player back three spaces to Community Chest on 33.
+        players = midgame_players()
+        players[0].update(pos=33, cash=players[0]["cash"] + 100)
+        feed(win, events(ev("move", "", pid=1, frm=35, to=36),
+                         ev("card", "সুযোগ গ্রহণ: তিন ঘর পিছিয়ে যান।", pid=1, deck="chance"),
+                         ev("move", "", pid=1, frm=36, to=33),
+                         ev("card", "ভাগ্য পরীক্ষা: ঈদ বোনাস!", pid=1, deck="community"),
+                         ev("collect", "ঈদ বোনাস", to=1, amount=100)),
+             make_state(data, players, OWNERS, phase="act", current=1))
+        for position, body in [(36, "তিন ঘর পিছিয়ে যান।"), (33, "ঈদ বোনাস!")]:
+            wait_for_card(root, win)
+            texts = [win.canvas.itemcget(item, "text") for item in win.canvas.find_withtag("revealed")
+                     if win.canvas.type(item) == "text"]
+            if body not in texts or win.table.mode != "square" or win.anim_pos.get(1) != position:
+                fails.append(f"wrong card or position at {position}: {texts}")
+            if win.primary.winfo_ismapped() or bool(win._held_balances) != (position == 36):
+                fails.append(f"controls or balances changed too early at {position}")
+            win.canvas.event_generate("<Button-1>", x=win.table_width//2, y=win.canvas_size//2)
+            pump(root, .07)
+        if win.animating() or win.canvas.find_withtag("cardpop") or not win.primary.winfo_ismapped():
+            fails.append("card dismissal did not restore play")
+        win._start_animation([ev("card", "ভাগ্য পরীক্ষা: ঈদ বোনাস!", deck="community")], None)
+        pump(root, .15)
+        if not win.canvas.find_withtag("cardback") or win.canvas.find_withtag("revealed"):
+            fails.append("expected a face-down card during lift")
+        win.escape(argparse.Namespace(widget=root))
+        if win.canvas.find_withtag("cardpop") or win._anim_job or win._held_balances:
+            fails.append("Escape left an unfinished card draw")
         # A roll with no movement (e.g. a jail attempt) must restore the controls too.
         win.camera = False
         win._start_animation([], [1, 3])

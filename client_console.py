@@ -1048,7 +1048,7 @@ class ConsoleClient:
                 time.sleep(gap)
             ready = getattr(self.args, "presentation_ready", None)
             if ready is not None and not (self.state or {}).get("auction"):
-                ready.wait(timeout=16)  # local presentation only, never block the network reader
+                ready.wait(timeout=25)  # Allow a roll, two chained draws and their moves in local play.
             # Decide AND send while holding bot_lock: the reader thread cannot process
             # the reply before the request's seq number is stored in memory["awaiting"].
             if self.done.is_set():

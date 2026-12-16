@@ -36,6 +36,7 @@ import zipfile
 from tkinter import font as tkfont
 from tkinter import messagebox, ttk
 
+import card_draw
 import gui_art as art
 import menu
 import motion
@@ -118,7 +119,7 @@ def mid() -> float:
 
 STATE_BN = {"lobby": "অপেক্ষমাণ", "playing": "খেলা চলছে", "over": "খেলা শেষ"}
 TOAST_KINDS = {"buy", "auction_start", "auction_won", "auction_none", "trade_offer", "trade_done",
-               "trade_rejected", "trade_cancelled", "trade_failed", "jail", "bankrupt", "card", "build",
+               "trade_rejected", "trade_cancelled", "trade_failed", "jail", "bankrupt", "build",
                "game_over"}
 CANCEL_BN = {"cancelled": "প্রস্তাবদাতা বাতিল করেছেন", "turn_end": "চাল শেষ হয়ে গেছে",
              "bankrupt": "একজন দেউলিয়া হয়েছেন", "game_over": "খেলা শেষ"}
@@ -1036,7 +1037,6 @@ class GameWindow:
         self._asset_rows: dict[int, dict] = {}
         self._card_keys: dict[int, tuple] = {}
         self._fly_n = 0
-        self.deck_xy: dict[str, tuple] = {}
         self.card_boxes: dict[int, tuple] = {}
         self._assets_empty = None
         self._render_job = None
@@ -1048,11 +1048,11 @@ class GameWindow:
         self.token_styles = {}
         # animation state (all driven by after(), never by sleep)
         self.anim_pos: dict[int, int] = {}       # pid -> square shown while its token walks
-        self.anim_queue: list = []               # [(pid, [squares...]), ...]
+        self.anim_queue: list = []               # (pid, path) or (None, card event)
         self._anim_job = None
         self._expect_companion = False           # True until the STATE that follows an animated EVENT
         self._tumble_job, self._tumble_faces = None, None
-        self._landing_card = None
+        self._held_balances: dict[int, int] = {}
         self._turning = False
         self._fair_badge = None                  # True/False/None for the dice just rolled
         self._toast_q: list = []
@@ -1370,10 +1370,10 @@ class GameWindow:
 
     def draw_board(self):
         cv = self.canvas
-        self._finish_animation(snap=False)
+        self._finish_animation()
         cv.delete("waiting", "center", "dice", "ov", "toast", "fair", "cardpop", "landing")
         self._keys.clear()
-        for job in (self._toast_job, self._jobs.pop("card", None), self._jobs.pop("warm",None)):
+        for job in (self._toast_job, self._jobs.pop("warm",None)):
             if job is not None:
                 self.root.after_cancel(job)
         self._toast_job = None
@@ -1393,8 +1393,6 @@ class GameWindow:
         cv.itemconfigure(self.c_sub,width=.61*self.table.square.width,justify="center")
         self.tile_caption = label(m-w/2+24, self.canvas_size-29, fs(12), GOLD_HI,"w",True)
         cv.itemconfigure(self.tile_caption,text="ঘরে ক্লিক করে দলিল দেখুন")
-        cv.create_text(m,m-.207*self.table.square.width,text="ধনী হবার মজার খেলা",font=disp(fs(19)),fill=GOLD_HI,
-                       tags=("center","overview"))
         self._layout_center()
         self._start_font_warmup()
 
@@ -1414,7 +1412,7 @@ class GameWindow:
         cv.coords(self.c_foot, m-edge, top+26*K)
         cv.coords(self.tile_caption, m-edge, bottom)
         cv.coords(self.c_bank, m+edge, bottom)
-        cv.coords(self.c_sub, m, m+.15*w)
+        cv.coords(self.c_sub, m, m+.117*w)
         cv.itemconfigure("overview", state="normal" if square and not self.animating() else "hidden")
         for item in (self.c_bank, self.tile_caption, self.c_foot):
             cv.itemconfigure(item, state="normal" if square else "hidden")
@@ -1439,8 +1437,9 @@ class GameWindow:
                      lambda w=w: art.draw_deed_card(cv, rail, board["groups"], 0, 0, w, FONTS),
                      lambda w=w: art.draw_deed_card(cv, other, board["groups"], 0, 0, w, FONTS)]
         for deck in ("chance", "community"):
-            jobs.append(lambda d=deck: art.draw_card_face(cv, d, {"bn": "ক খ গ", "amount": 150}, 0, 0, 236 * K,
-                                                           156 * K, FONTS))
+            jobs.append(lambda d=deck: art.draw_card_face(cv, d, {"bn": "ক খ গ", "amount": 150}, 0, 0,
+                                                           self.table.square.width * card_draw.FACE_W,
+                                                           self.table.square.width * card_draw.FACE_H, FONTS))
         jobs.append(lambda: art.draw_banknote(cv, 100, 0, 0, 58, FONTS))
         sizes = sorted({fs(v) for v in (6.5, 7, 7.5, 8, 8.5, 9, 9.5, 10, 10.5, 11, 12, 13, 14, 15, 17, 22)})
         for sz in sizes:
@@ -1582,7 +1581,7 @@ class GameWindow:
         self.request_render()
 
     def on_events(self, events):
-        moves, dice, fair, card = [], None, None, None
+        moves, dice, fair, draw = [], None, None, None
         for e in events:
             kind = e.get("kind")
             if kind == "dice_proof":
@@ -1591,45 +1590,51 @@ class GameWindow:
                 continue
             text = self._event_text(e)
             self.add_event(text, self._event_tag(e))
-            mine = self.my_id is not None and e.get("pid") == self.my_id
-            to_me = self.my_id is not None and e.get("to") == self.my_id
-            if kind in ("pay", "collect") and isinstance(e.get("amount"), int) and e["amount"] > 0:
-                self.fly_money(e.get("frm") if kind == "pay" else None, e.get("to"), e["amount"])
-            if kind == "card":
-                card = e
-            if kind == "move":
+            if kind == "card" and e.get("deck") in art.DECK_STYLE:
+                draw = dict(e, effects=[])
+                moves.append(draw)
+            elif kind == "move":
+                if draw is not None:
+                    draw["moves_piece"] = True
                 moves.append(e)
             elif kind == "dice" and isinstance(e.get("dice"), list) and dice is None:
                 dice = e["dice"]
-            elif kind in ("collect", "pay") and to_me:
-                self.sfx("money")
-                self.toast(text, "good")
-            elif kind == "pay" and e.get("to") is not None:          # rent between players
-                self.toast(text, "bad" if e.get("frm") == self.my_id else "info")
-            elif kind == "jail" and mine:
-                self.sfx("jail")
-            elif kind == "buy" and mine:
-                self.sfx("buy")
-            elif kind == "auction_won":
-                self.sfx("won" if mine else "notify")
-            elif kind == "auction_start":
-                self.sfx("notify")
-            elif kind == "trade_offer" and (e.get("trade") or {}).get("to") == self.my_id is not None:
-                self.sfx("notify")
-            elif kind == "game_over":
-                self.sfx("gameover")
-            if kind in TOAST_KINDS:
-                bad = kind in ("jail", "bankrupt", "trade_failed") or (kind == "trade_rejected" and mine)
-                self.toast("নিলাম শুরু! " + text if kind == "auction_start" else text,
-                           "bad" if bad else "mine" if mine else "info")
+            elif draw is not None and kind in ("pay", "collect", "jail"):
+                draw["effects"].append(e)
+            else:
+                self._present_event(e, text)
         if dice is not None:
             self._fair_badge = fair
         self._start_animation(moves, dice)
-        if card:
-            if self.animating():
-                self._landing_card = card
-            else:
-                self.show_card(card)
+
+    def _present_event(self, e, text, *, on_card=False):
+        kind = e.get("kind")
+        mine = self.my_id is not None and e.get("pid") == self.my_id
+        to_me = self.my_id is not None and e.get("to") == self.my_id
+        if kind in ("pay", "collect") and isinstance(e.get("amount"), int) and e["amount"] > 0:
+            self.fly_money(e.get("frm") if kind == "pay" else None, e.get("to"), e["amount"])
+        if kind in ("collect", "pay") and to_me:
+            self.sfx("money")
+            if not on_card:
+                self.toast(text, "good")
+        elif kind == "pay" and e.get("to") is not None:          # rent between players
+            self.toast(text, "bad" if e.get("frm") == self.my_id else "info")
+        elif kind == "jail" and mine:
+            self.sfx("jail")
+        elif kind == "buy" and mine:
+            self.sfx("buy")
+        elif kind == "auction_won":
+            self.sfx("won" if mine else "notify")
+        elif kind == "auction_start":
+            self.sfx("notify")
+        elif kind == "trade_offer" and (e.get("trade") or {}).get("to") == self.my_id is not None:
+            self.sfx("notify")
+        elif kind == "game_over":
+            self.sfx("gameover")
+        if kind in TOAST_KINDS:
+            bad = kind in ("jail", "bankrupt", "trade_failed") or (kind == "trade_rejected" and mine)
+            self.toast("নিলাম শুরু! " + text if kind == "auction_start" else text,
+                       "bad" if bad else "mine" if mine else "info")
 
     def _event_text(self, e):
         """The event's Bangla text; trade reasons get a Bangla fallback if the text is missing."""
@@ -1669,10 +1674,8 @@ class GameWindow:
 
     def on_state(self, d):
         # A timed auction, game over or unrelated snapshot supersedes the presentation.
-        if d.get("auction") or d["state"] != "playing":
-            self._end_card()
         if not self._expect_companion or d.get("auction") or d["state"] != "playing":
-            self._finish_animation(snap=False)
+            self._finish_animation()
         self._expect_companion = False
         prev = self.state
         self.state = d
@@ -2176,7 +2179,7 @@ class GameWindow:
         self.table.paint(self.board, mode)
         self.tok_xy.clear()
         self.token_styles.clear()
-        self.table.update(self.state, self.token_colors(), show_focus=mode == "square")
+        self.table.update(self.state, self.token_colors(), show_focus=mode == "square" and not self.animating())
         self._place_tokens()
         self.canvas.delete("landing")
         self._layout_center()
@@ -2201,7 +2204,10 @@ class GameWindow:
             self._anim_job = None
             self.table.end_turn()
             self._turning = False
-            if returning:
+            if returning and self._next_is_card():
+                self._camera_view("square")
+                self._anim_next_square()
+            elif returning:
                 self._finish_animation()
             else:
                 self._camera_view("throw")
@@ -2219,11 +2225,15 @@ class GameWindow:
     # ---------------------------------------------------------------- animation (after() only)
     def _start_animation(self, moves, dice):
         """Present the roll, hold the result and follow the authoritative route."""
-        self._finish_animation(snap=False)  # a new batch replaces any running animation
+        self._finish_animation()  # a new batch replaces any running animation
         if self.state and not self.tok_xy:
             self._place_tokens()
         steps = []
         for e in moves:
+            if e.get("kind") == "card":
+                steps.append((None, e))
+                self._held_balances = {p["id"]: p["cash"] for p in (self.state or {}).get("players", [])}
+                continue
             pid, frm, to = e.get("pid"), e.get("frm"), e.get("to")
             if not all(isinstance(v, int) for v in (pid, frm, to)) or not (0 <= frm < 40 and 0 <= to < 40):
                 continue
@@ -2240,7 +2250,6 @@ class GameWindow:
         self.hide_details()
         if self.practice_room:
             self.practice_room.presentation_ready.clear()
-        self._end_card()
         if self.canvas.find_withtag("toast") and self.camera:
             # Keep transaction notices above the throw.
             self.canvas.move("toast", 0, 45 - (mid() - .218*self.table.square.width))
@@ -2259,12 +2268,21 @@ class GameWindow:
         else:
             self._anim_job = self.root.after_idle(self._anim_next_square)
 
+    def _next_is_card(self):
+        return bool(self.anim_queue and self.anim_queue[0][0] is None)
+
     def _anim_next_square(self):
         self._anim_job = None
         if not self.anim_queue or not self.state:
             self._return_to_board()
             return
         pid, path = self.anim_queue[0]
+        if pid is None:
+            if self.table.mode != "square":
+                self._turn_board(True)
+            else:
+                self.show_card(path)
+            return
         if self.camera and not self.table.close:
             self._camera_view("follow")
         if pid not in self.tok_xy:
@@ -2283,7 +2301,7 @@ class GameWindow:
 
     def _tween(self, walker, origin, target, start, end):
         """Track the board plane separately from the figurine's airborne arc."""
-        last = not self.anim_queue
+        last = not self.anim_queue or self._next_is_card()
         jumping = (target - origin) % 40 != 1
         corner = origin % 10 == 0 or target % 10 == 0
         elapsed = (time.monotonic() - self._step_start) * 1000
@@ -2316,7 +2334,7 @@ class GameWindow:
         elif not last:
             self._anim_job = self.root.after_idle(self._anim_next_square)
         else:
-            self._anim_job = self.root.after(motion.LAND_MS, self._return_to_board)
+            self._anim_job = self.root.after(motion.LAND_MS, self._anim_next_square)
 
     def _pose_token(self, pid, x, y, direction, hop, jumping, accent):
         width = self.token_styles[pid][0].width()
@@ -2335,12 +2353,14 @@ class GameWindow:
             width=1 if hop.height > 0.15 else 2,
         )
 
-    def _finish_animation(self, snap=True):
+    def _finish_animation(self):
         busy = self.animating() or self.table.mode != "square"
         self._stop_tumble()
         if self._anim_job is not None:
             self.root.after_cancel(self._anim_job)
             self._anim_job = None
+        self.canvas.delete("cardpop")
+        self._held_balances.clear()
         self.anim_queue, self.anim_pos = [], {}
         if self._turning:
             self.table.end_turn()
@@ -2351,9 +2371,6 @@ class GameWindow:
             self._draw_dice()
             self._draw_fair_badge()
             self.request_render()
-        card, self._landing_card = self._landing_card, None
-        if snap and card:
-            self.show_card(card)
         if self.practice_room:
             self.practice_room.presentation_ready.set()
 
@@ -2429,10 +2446,10 @@ class GameWindow:
         elif faces and len(faces) == 2:
             for k, value in enumerate(faces):
                 cv.create_image(
-                    m + (k - 0.5) * 72 * u, m - 97 * u, image=self.atlas.get(value + 5, 64 * u), tags="dice"
+                    m + (k - 0.5) * 72 * u, m + 166 * u, image=self.atlas.get(value + 5, 64 * u), tags="dice"
                 )
             if faces[0] == faces[1]:
-                cv.create_text(m-115*u,m-97*u,text="জোড়া",fill=GOLD_HI,font=ui(fs(11),True),tags="dice")
+                cv.create_text(m-49*u,m+222*u,text="জোড়া",fill=GOLD_HI,font=ui(fs(11),True),tags="dice")
         self._raise_overlays()
 
     def _draw_fair_badge(self):
@@ -2443,7 +2460,7 @@ class GameWindow:
         if ok is None:
             return
         m = mid()
-        x, y = m + .11*self.table.square.width, m - .12125*self.table.square.width
+        x, y = m + .004*self.table.square.width, m + .278*self.table.square.width
         ic = 10 * K                                      # icon box, drawn with 2 px lines (no emoji)
         t = cv.create_text(x + ic + 6, y, text="ন্যায্য" if ok else "যাচাই ব্যর্থ", anchor="w", fill=TEXT,
                            font=ui(fs(9), True), tags="fair")
@@ -2462,53 +2479,43 @@ class GameWindow:
 
     # ---------------------------------------------------------------- card popup and money flights
     def show_card(self, e):
-        """The drawn সুযোগ / ভাগ্য card slides up from its deck and stays on the felt for ~3 s."""
-        if not self.board:
-            return
-        self.canvas.itemconfigure(self.turn_window, state="hidden")
-        deck = e.get("deck") if e.get("deck") in ("chance", "community") else "chance"
-        text = e.get("bn") or ""
-        body = text.split(": ", 1)[1] if ": " in text else text
+        """Keep the draw at the head of the route until the face is dismissed."""
+        deck = e["deck"]
+        body = self._event_text(e).split(": ", 1)[-1]
         card = {"bn": body}
-        m = re.search(r"৳([০-৯,]+)", body)
-        if m:
-            card["amount"] = parse_amount(m.group(1))
+        # Some instructions mention a conditional reward or one the player forfeits.
+        effects = e.get("effects", ())
+        if not e.get("moves_piece") and len(effects) == 1 and effects[0]["kind"] in ("collect", "pay"):
+            card["amount"] = effects[0].get("amount")
         cv = self.canvas
-        self._end_card()
-        w, h = 236 * K, 156 * K
-        m0 = mid()
-        x, y = m0 - w / 2, m0 - h / 2
-        art.draw_card_face(cv, deck, card, x, y, w, h, FONTS, ("cardpop",))
-        dx, dy = self.deck_xy.get(deck, (m0, m0))
-        sx, sy = dx - (x + w / 2), dy - (y + h / 2)
-        cv.move("cardpop", sx, sy)                    # start on the deck, then glide to the centre
-        cv.tag_bind("cardpop", "<Button-1>", lambda _: self._dismiss_card())
-        self._card_anim(sx, sy, 0)
+        draw = card_draw.Draw(cv, deck, self.table.deck_slots[deck], mid(), self.table.square.width, card, FONTS)
+        start = time.monotonic()
 
-    def _card_anim(self, sx, sy, k, frames=12):
-        cv = self.canvas
-        if k < frames:
-            t0, t1 = k / frames, (k + 1) / frames
-            e0, e1 = t0 * t0 * (3 - 2 * t0), t1 * t1 * (3 - 2 * t1)
-            cv.move("cardpop", -sx * (e1 - e0), -sy * (e1 - e0))
-            cv.tag_raise("cardpop")
-            self._raise_overlays()
-            self._jobs["card"] = self.root.after(FRAME_MS, self._card_anim, sx, sy, k + 1, frames)
-        else:
-            self._jobs["card"] = self.root.after(CARD_MS, self._dismiss_card)
+        def frame():
+            if not draw.frame((time.monotonic() - start) * 1000):
+                self._anim_job = self.root.after(FRAME_MS, frame)
+                return
+            if not any(pid is None for pid, _ in self.anim_queue[1:]):
+                self._held_balances.clear()
+                self.draw_cards()
+            for effect in effects:
+                self._present_event(effect, self._event_text(effect), on_card="amount" in card)
+            self._anim_job = self.root.after(CARD_MS, self._dismiss_card)
+
+        frame()
 
     def _dismiss_card(self):
-        self._end_card()
-        self.refresh_actions()
-
-    def _end_card(self):
-        job = self._jobs.pop("card", None)
-        if job is not None:
-            try:
-                self.root.after_cancel(job)
-            except tk.TclError:
-                pass
+        if not self._next_is_card():
+            return
+        if self._anim_job is not None:
+            self.root.after_cancel(self._anim_job)
+            self._anim_job = None
         self.canvas.delete("cardpop")
+        if len(self.anim_queue) == 1:
+            self._finish_animation()
+        else:
+            self.anim_queue.pop(0)
+            self._anim_next_square()
 
     def fly_money(self, frm, to, amount):
         """Fly banknotes between balances, with the bank just off the left edge."""
@@ -2878,6 +2885,8 @@ class GameWindow:
 
         for p in players:
             pid = p["id"]
+            if pid in self._held_balances:
+                p = dict(p, cash=self._held_balances[pid])
             key = (p["token"], p["name"], p["cash"], p.get("connected", True), p.get("bankrupt"))
             if self._card_keys.get(pid) != key:
                 self._card_keys[pid] = key
@@ -3283,6 +3292,9 @@ class GameWindow:
             self.tooltip = None
 
     def on_click(self, event):
+        if "revealed" in self.canvas.gettags("current"):
+            self._dismiss_card()
+            return
         i = self.tile_at(event.x, event.y)
         if i is None or not self.board:
             return

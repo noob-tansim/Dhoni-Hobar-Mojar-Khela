@@ -112,6 +112,17 @@ def waterfront(p):
     p.poly([(70, -79), (70, -62), (81, -62)], "#d56643")
 
 
+def waterfront_strip():
+    """Render the same river scene separately for the square felt."""
+    image = Image.new("RGBA", (460 * 4, 150 * 4))
+    waterfront(Pen(image, 4, 230, 182))
+    with ZipFile(OUT / "waterfront.zip", "w") as archive:
+        for w in WIDTHS:
+            buf = BytesIO()
+            image.resize((round(w * .46), round(w * .15)), Image.Resampling.LANCZOS).save(buf, "PNG")
+            archive.writestr(ZipInfo(f"{w}.png"), buf.getvalue())
+
+
 def lettering(data):
     """Shape Bangla before projecting the lettering onto each tile's local axes."""
     import freetype
@@ -528,4 +539,5 @@ if __name__ == "__main__":
     motion_sheets()
     data = json.loads((ROOT / "data/game_data.json").read_text(encoding="utf8"))
     board(data)
+    waterfront_strip()
     lettering(data)
