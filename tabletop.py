@@ -5,7 +5,7 @@ import tkinter as tk
 from pathlib import Path
 from zipfile import ZipFile
 
-from board_view import CLOSE, View
+from board_view import CLOSE, CORNER, SquareView, View
 from common import ROOT, taka
 from motion import LEAN_STEPS, PIECE_SIZE, ROLL_COLUMNS, ROLL_FRAMES, ROLL_SIZE
 
@@ -70,17 +70,201 @@ class Table:
                     if name.startswith(f"{w}/")
                 }
         self.offset = (0, 0)
-        self.view = View(width, center, center)
-        self.close = False
+        self.square = SquareView(int(min(2 * center, width * 1.04) - 28), center, center)
+        self.angled = View(width, center, center)
+        self.view = self.square
+        self.mode = "square"
 
-    def paint(self, board, close=False):
+    @property
+    def close(self):
+        return self.mode == "follow"
+
+    @staticmethod
+    def _paper(tile):
+        return {
+            "chance": "#f7d192",
+            "community": "#b5dfcd",
+            "rail": "#c9dfe7",
+            "utility": "#c4dedc",
+            "tax": "#f4d8ad",
+            "go": "#f7b581",
+            "parking": "#b5dfa7",
+            "jail": "#f2bf99",
+            "gotojail": "#f2bf99",
+        }.get(tile["type"], "#fff3d8")
+
+    def _flat_board(self, board):
+        cv, v = self.cv, self.square
+        tags = ("world", "base")
+        unit = v.width / 800
+        outer = v.width / 2
+        for inset, fill, edge in [
+            (-6, "#63391f", "#e7ac59"),
+            (-2, "#d6a25e", "#fff3bf"),
+            (0, "#103b40", "#6e462a"),
+            (CORNER * v.width + 5, "#0a3036", "#c4914d"),
+            (CORNER * v.width + 9, "#0d3439", "#386161"),
+        ]:
+            r = outer - inset
+            cv.create_rectangle(
+                self.m - r, self.m - r, self.m + r, self.m + r, fill=fill, outline=edge, tags=tags
+            )
+        self.price_xy = {}
+        for tile in board["tiles"]:
+            i = tile["id"]
+            pts = v.polygon(i)
+            cv.create_polygon(pts, fill=self._paper(tile), outline="#806445", tags=tags)
+            x0, y0 = map(min, zip(*pts))
+            x1, y1 = map(max, zip(*pts))
+            corner = i % 10 == 0
+            side = i // 10
+            if tile["type"] == "property":
+                color = board["groups"][tile["group"]]["color"]
+                cv.create_polygon(v.polygon(i, 0, 0.215), fill=color, outline="#5d4329", tags=tags)
+                band = 0.215 * CORNER * v.width
+                if side == 0:
+                    y0 += band
+                elif side == 1:
+                    x1 -= band
+                elif side == 2:
+                    y1 -= band
+                else:
+                    x0 += band
+            x, y = (x0 + x1) / 2, (y0 + y1) / 2
+            wide = side in (1, 3)
+            special = tile.get("motif") and tile["type"] != "property"
+            name = tile["bn"]
+            if not wide and not corner:
+                name = name.replace(" ", "\n")
+            size = round((16 if corner else 13.5) * unit)
+            family = self.font(9, True)[0]
+            while size > 7 and any(
+                cv.tk.call("font", "measure", (family, -size, "bold"), row) > x1 - x0 - 4
+                for row in name.splitlines()
+            ):
+                size -= 1
+            cv.create_text(
+                x,
+                y0 + (y1 - y0) * (0.23 if corner else 0.31 if special else 0.36),
+                text=name,
+                font=(family, -size, "bold"),
+                justify="center",
+                fill="#17303a",
+                tags=tags,
+            )
+            value = tile.get("price") or tile.get("amount")
+            py = y1 - 13 * unit
+            if special:
+                sy = y0 + (y1 - y0) * (0.64 if corner or not wide else 0.70)
+                scale = 43 if corner else 19 if wide else 23
+                self.motifs.draw(
+                    cv, tile["motif"], x - (22 * unit if wide and value else 0), sy, scale * unit, tags
+                )
+            if value:
+                px = x + (12 * unit if special and wide else 0)
+                self.price_xy[i] = px, py
+                self.prices[i] = cv.create_text(
+                    px,
+                    py,
+                    text=taka(value),
+                    font=(family, -max(8, round(12 * unit)), "bold"),
+                    fill="#395067",
+                    tags=tags,
+                )
+
+    def begin_turn(self, board, returning, state, positions, colors):
+        """Interpolate the four corners of each tile between the two projections."""
+        cv = self.cv
+        cv.itemconfigure("world", state="hidden")
+        self.turn_items = []
+        start = self.view
+        end = self.square if returning else self.angled
+        dx, dy = self.offset
+
+        def polygon(points, fill, outline, width=1):
+            source = [(x + dx, y + dy) for x, y in points(start)]
+            target = points(end)
+            item = cv.create_polygon(source, fill=fill, outline=outline, width=width, tags="turning")
+            self.turn_items.append((item, [(a, b - a) for p, q in zip(source, target) for a, b in zip(p, q)]))
+
+        polygon(
+            lambda v: [v.project(u, b) for u, b in ((0, 0), (1, 0), (1, 1), (0, 1))], "#103940", "#dfa950", 8
+        )
+        for inset, color in ((0.137, "#e4b962"), (0.144, "#437372")):
+            polygon(
+                lambda v: [
+                    v.project(a, b)
+                    for a, b in (
+                        (inset, inset),
+                        (1 - inset, inset),
+                        (1 - inset, 1 - inset),
+                        (inset, 1 - inset),
+                    )
+                ],
+                "",
+                color,
+                2,
+            )
+        for tile in board["tiles"]:
+            i = tile["id"]
+            polygon(lambda v: v.polygon(i), self._paper(tile), "#896541")
+            if tile["type"] == "property":
+                polygon(lambda v: v.polygon(i, 0, 0.22), board["groups"][tile["group"]]["color"], "#70503d")
+            owner = colors.get(state.get("tiles", {}).get(str(i), {}).get("owner"))
+            if owner:
+
+                def marker(v):
+                    x, y = self.price_xy[i] if v is self.square else v.point(i, 0.5, MARKER_DEPTH)
+                    r = v.width * 0.006
+                    return [(x - r, y), (x, y - r), (x + r, y), (x, y + r)]
+
+                polygon(marker, owner, "#382431")
+
+        self.turn_tokens = []
+        groups = {}
+        for player in state["players"]:
+            if not player.get("bankrupt"):
+                tile = positions.get(player["id"], player["pos"])
+                groups.setdefault(tile, []).append(player)
+        for tile, players in groups.items():
+            n = len(players)
+            for player, (x, y), (ex, ey) in zip(players, start.occupants(tile, n), end.occupants(tile, n)):
+                item = cv.create_image(x + dx, y + dy, tags="turning")
+                self.turn_tokens.append((item, player["token"], x + dx, y + dy, ex, ey, n))
+        self.turn_widths = start.width, end.width
+        cv.create_rectangle(self.m - 102, 10, self.m + 102, 42, fill="#082129", outline="", tags="turning")
+        cv.tag_raise("center")
+
+    def turn_frame(self, progress):
+        t = progress * progress * (3 - 2 * progress)
+        for item, coords in self.turn_items:
+            self.cv.coords(item, *(a + t * delta for a, delta in coords))
+
+        start, end = self.turn_widths
+        width = start + (end - start) * t
+        for item, token, x, y, ex, ey, n in self.turn_tokens:
+            image = self.atlas.get(token, width * (0.043 if n == 1 else 0.024))
+            self.cv.itemconfigure(item, image=image)
+            self.cv.coords(item, x + (ex - x) * t, y + (ey - y) * t - image.height() * 0.32)
+
+    def end_turn(self):
+        self.cv.delete("turning")
+        self.turn_items = []
+        self.turn_tokens = []
+
+    def paint(self, board, mode="square"):
         cv = self.cv
         cv.delete("world")
         self.offset = (0, 0)
-        self.close = close
-        w = CLOSE if close else self.width
-        self.view = View(w, self.m, self.m)
+        self.mode = mode
+        self.marked = {}
         self.prices = {}
+        if mode == "square":
+            self.view = self.square
+            self._flat_board(board)
+            return
+        self.view = View(CLOSE, self.m, self.m) if self.close else self.angled
+        w = self.view.width
         tags = ("world", "base")
         cv.create_image(self.m, self.m, image=self.plates[w], tags=tags)
         unit = w / 1000
@@ -96,17 +280,16 @@ class Table:
                 self.prices[i] = cv.create_image(
                     *self.surface(i, MARKER_DEPTH), image=labels[f"price{i}"], tags=tags
                 )
-        self.marked = {}
 
     def surface(self, tile, depth):
         """Center across the tile, measured from the inner band toward the rim."""
         x, y = self.view.point(tile, 0.5, depth)
         return x, y - self.view.width * 0.004
 
-    def update(self, state, colors):
+    def update(self, state, colors, show_focus=True):
         cv, v = self.cv, self.view
         unit = v.width / 1000
-        focus = (state.get("auction") or {}).get("tile", state.get("pending_buy"))
+        focus = (state.get("auction") or {}).get("tile", state.get("pending_buy")) if show_focus else None
         for i in range(40):
             info = state.get("tiles", {}).get(str(i), {})
             owner = colors.get(info.get("owner"))
@@ -121,7 +304,7 @@ class Table:
             if i in self.prices:
                 cv.itemconfigure(self.prices[i], state="hidden" if owner else "normal")
             if owner:
-                x, y = self.surface(i, MARKER_DEPTH)
+                x, y = self.price_xy[i] if self.mode == "square" else self.surface(i, MARKER_DEPTH)
                 r = 5.5 * unit
                 cv.create_oval(
                     x - r,
@@ -141,10 +324,12 @@ class Table:
                 for k in range(1 if houses == 5 else houses):
                     x, y = v.point(i, 0.5 if houses == 5 else 0.5 + (k - (houses - 1) / 2) * 0.235, 0.12)
                     img = self.atlas.get(13 if houses == 5 else 12, unit * (26 if houses == 5 else 15))
-                    cv.create_image(x, y - 6 * unit, image=img, tags=tags)
+                    cv.create_image(x, y - (0 if self.mode == "square" else 6 * unit), image=img, tags=tags)
             if i == focus:
                 cv.create_polygon(
-                    [(x, y - unit * 4) for x, y in v.polygon(i, 0.025)],
+                    v.polygon(i, 0.025)
+                    if self.mode == "square"
+                    else [(x, y - unit * 4) for x, y in v.polygon(i, 0.025)],
                     outline="#fc8300",
                     width=4,
                     fill="",

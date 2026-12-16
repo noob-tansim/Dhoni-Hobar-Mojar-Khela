@@ -42,12 +42,20 @@ class View:
     def polygon(self, i, inset=0, depth=1):
         return [
             self.point(i, a, b)
-            for a, b in ((inset, inset), (1 - inset, inset), (1 - inset, depth - inset), (inset, depth - inset))
+            for a, b in (
+                (inset, inset),
+                (1 - inset, inset),
+                (1 - inset, depth - inset),
+                (inset, depth - inset),
+            )
         ]
 
-    def hit(self, x, y):
+    def unproject(self, x, y):
         dx, dy = (x - self.cx) / self.width, (y - self.cy) / (self.width * ASPECT)
-        u, v = 0.5 + dx + dy, 0.5 - dx + dy
+        return 0.5 + dx + dy, 0.5 - dx + dy
+
+    def hit(self, x, y):
+        u, v = self.unproject(x, y)
         for i in range(40):
             x0, y0, x1, y1 = bounds(i)
             if x0 <= u <= x1 and y0 <= v <= y1:
@@ -65,3 +73,29 @@ class View:
             size = min(cols, count - row * cols)
             positions.append(self.point(tile, (col + 0.5) / size, (row + 0.5) / rows))
         return positions
+
+
+class SquareView(View):
+    """Same tile bounds and travel order, seen from directly overhead."""
+
+    def project(self, u, v):
+        return self.cx + (u - 0.5) * self.width, self.cy + (v - 0.5) * self.width
+
+    def unproject(self, x, y):
+        return 0.5 + (x - self.cx) / self.width, 0.5 + (y - self.cy) / self.width
+
+    def occupants(self, tile, count):
+        # Reserve the upper part of each square for its name. Arrange pieces
+        # along the lower edge, keeping the middle free for the price/owner.
+        x0, _, x1, y1 = bounds(tile)
+        u = (x0 + x1) / 2
+        side = tile // 10
+        if tile % 10:
+            if side in (1, 3):
+                u += -0.013 if side == 1 else 0.013
+            elif side == 2:
+                y1 -= 0.028
+        gap = 0.025 if tile % 10 and side in (0, 2) else 0.034
+        if count <= 2:
+            return [self.project(u + gap * sign, y1 - 0.007) for sign in (1, -1)[:count]]
+        return [self.project(u + (k % 3 - 1) * gap, y1 - 0.006 - (k // 3) * 0.022) for k in range(count)]

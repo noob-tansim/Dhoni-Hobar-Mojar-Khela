@@ -7,7 +7,7 @@ from unittest.mock import Mock
 
 import client_gui as gui
 from common import load_game_data
-from board_view import View, WIDTHS, CLOSE
+from board_view import View, SquareView, WIDTHS, CLOSE
 
 
 class InterfaceTest(unittest.TestCase):
@@ -51,18 +51,22 @@ class InterfaceTest(unittest.TestCase):
             self.assertIsNone(gui.parse_amount(bad))
 
     def test_pieces_fit_each_square_and_expand_when_alone(self):
-        for width in (*WIDTHS, CLOSE):
-            view = View(width, 360, 360)
-            self.assertIsNone(view.hit(360, 360))
-            for tile in range(40):
-                self.assertEqual(view.hit(*view.point(tile)), tile)
-                for count in range(1, 7):
-                    centers = view.occupants(tile, count)
-                    self.assertEqual(len(centers), count)
-                    for i, (x, y) in enumerate(centers):
-                        self.assertEqual(view.hit(x, y), tile)
-                        for xx, yy in centers[:i]:
-                            self.assertGreater((x-xx)**2+(y-yy)**2, (.015*width)**2)
+        for view_type in (SquareView, View):
+            for width in (*WIDTHS, CLOSE):
+                self.check_positions(view_type(width, 360, 360))
+
+    def check_positions(self, view):
+        width = view.width
+        self.assertIsNone(view.hit(360, 360))
+        for tile in range(40):
+            self.assertEqual(view.hit(*view.point(tile)), tile)
+            for count in range(1, 7):
+                centers = view.occupants(tile, count)
+                self.assertEqual(len(centers), count)
+                for i, (x, y) in enumerate(centers):
+                    self.assertEqual(view.hit(x, y), tile)
+                    for xx, yy in centers[:i]:
+                        self.assertGreater((x - xx) ** 2 + (y - yy) ** 2, (0.015 * width) ** 2)
 
     def test_guide_uses_room_rules(self):
         text = str(gui.guide_pages({"auction_enabled": False, "trade_enabled": False,

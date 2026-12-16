@@ -518,7 +518,7 @@ def grab(widget, path: Path):
     print(f"saved {path}  ({x1 - x0}x{y1 - y0} logical px, window {top.winfo_width()}x{top.winfo_height()})")
 
 
-def wait_for_landing(root, win, timeout=8):
+def wait_for_landing(root, win, timeout=16):
     pump(root, .1)  # allow queued events to start the animation
     until = time.monotonic() + timeout
     while win.animating() and time.monotonic() < until:
@@ -536,15 +536,23 @@ def selftest(args) -> int:
     try:
         win = _midgame(root, data, args)
         wait_for_landing(root, win)
-        if win.table.close or win.tok_xy != win._targets():
+        if win.table.mode != "square" or win.tok_xy != win._targets():
             fails.append("the landing did not restore the overview positions")
+        if not win.primary.winfo_ismapped() or win.primary.winfo_toplevel() != root:
+            fails.append("the local decision panel did not return after the landing")
+        if win.canvas.coords(win.turn_window) != [cg.mid(), cg.mid()]:
+            fails.append("decision panel was not centered")
         # 1. a walk of 9 squares: the token is held at 'frm' during the tumble, then walks square by square
         feed(win, my_turn_batch(), make_state(data, midgame_players(), OWNERS, phase="act", current=1,
                                               last_dice=[4, 5]))
         pump(root, 0.25)
         if win.anim_pos.get(1) != 4:
             fails.append(f"token should wait on square 4 during the dice tumble, is {win.anim_pos.get(1)}")
-        pump(root, cg.motion.THROW_MS / 1000)
+        if not win._turning or win.primary.winfo_ismapped():
+            fails.append("expected the square to tilt with the controls hidden")
+        pump(root, (cg.motion.TURN_MS + cg.motion.THROW_MS) / 1000)
+        if win.table.mode != "throw":
+            fails.append("dice did not settle on the tilted board")
         if not win._tumble_faces or any(p.frame != cg.motion.ROLL_FRAMES - 1 for p in win._tumble_faces):
             fails.append("the settled dice were not held for reading")
         if win.anim_pos.get(1) != 4:
@@ -560,7 +568,7 @@ def selftest(args) -> int:
         pump(root, 0.08)
         if win.animating():
             fails.append("a newer STATE did not finish the animation")
-        if win.table.close or win.tok_xy != win._targets():
+        if win.table.mode != "square" or win.tok_xy != win._targets():
             fails.append("interruption left an offset or airborne piece")
         # Camera-off play still uses the animated pose and restores its resting sprite.
         win.camera = False
@@ -571,10 +579,23 @@ def selftest(args) -> int:
         wait_for_landing(root, win)
         win.sfx = play
         win.camera = True
-        if cues != ["impact1", "impact2", "impact3", "step", "land"]:
+        if cues != ["dice", "impact1", "impact2", "impact3", "step", "land"]:
             fails.append(f"unexpected impact sounds: {cues}")
-        if win.table.close or win.tok_xy != win._targets():
+        if win.table.mode != "square" or win.tok_xy != win._targets():
             fails.append("overview-only move left a misplaced piece")
+        # A roll with no movement (e.g. a jail attempt) must restore the controls too.
+        win.camera = False
+        win._start_animation([], [1, 3])
+        wait_for_landing(root, win)
+        win.camera = True
+        if not win.primary.winfo_ismapped() or win.animating():
+            fails.append("no-move roll left the decision panel hidden")
+        feed(win, make_state(data, midgame_players(), OWNERS, phase="roll", current=1, last_dice=[4, 4]))
+        pump(root, .15)
+        win.net.sent.clear()
+        win.primary.invoke()
+        if not win.net.sent or win.net.sent[-1][0] != "ROLL":
+            fails.append("doubles did not offer another roll")
         # 3. long or backward moves jump
         win._start_animation([{"kind": "move", "pid": 2, "frm": 10, "to": 30}], None)
         if win.anim_queue and win.anim_queue[0][1] != [30]:
@@ -593,7 +614,7 @@ def selftest(args) -> int:
         # 4. quick-bid buttons send max(min_next, high_bid + inc)
         feed(win, auction_state(data))
         pump(root, 0.3)
-        if win.animating():
+        if win.animating() or win.primary.winfo_ismapped() or win.table.mode != "square":
             fails.append("auction did not interrupt the roll")
         win.net.sent.clear()
         for b in win.ov_widgets["quick"]:

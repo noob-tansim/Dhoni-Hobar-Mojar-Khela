@@ -1053,6 +1053,7 @@ class GameWindow:
         self._expect_companion = False           # True until the STATE that follows an animated EVENT
         self._tumble_job, self._tumble_faces = None, None
         self._landing_card = None
+        self._turning = False
         self._fair_badge = None                  # True/False/None for the dice just rolled
         self._toast_q: list = []
         self._toast_job = None
@@ -1179,27 +1180,27 @@ class GameWindow:
         self.refresh_panels()
 
     def _build_action_bar(self, parent):
-        ff = self.ff
-        bar = self.action_bar = tk.Frame(parent, bg=PANEL)
-        bar.grid(row=2, column=0, sticky="ew", pady=(6, 0))
-        bar.grid_columnconfigure(0, weight=1)
-        self.primary = flat_button(bar, "", self.on_primary, GOLD, font=ui(15, True), pady=2)
-        bar.grid_columnconfigure(1, weight=0)
+        frame = tk.Frame(self.canvas, bg=GOLD, padx=1, pady=1)
+        self.turn_window = self.canvas.create_window(mid(), mid(), window=frame, state="hidden")
+        bar = self.action_bar = tk.Frame(frame, bg=PANEL, padx=6, pady=6)
+        bar.grid()
+        bar.grid_columnconfigure(0, weight=1, minsize=round(268*K))
+        self.primary = flat_button(bar, "", self.on_primary, GOLD, font=ui(fs(16), True),
+                                   pady=4, padx=20, wraplength=340*K)
         self.primary.grid(row=0, column=0, sticky="ew")
         self.primary_cmd = None
         sec = self.secondary = tk.Frame(bar, bg=PANEL)
-        sec.grid(row=0, column=1, sticky="nsew", padx=(6, 0))
-        sec.grid_rowconfigure(0, weight=1)
+        sec.grid(row=1, column=0, sticky="ew", pady=(5, 0))
         self.buttons: dict[str, tk.Button] = {}
-        spec = [("decline", "কিনব না (নিলাম)", lambda: self.send_cmd("DECLINE"), SLATE),
+        spec = [("deed", "দলিল দেখুন", self._current_deed, SLATE),
+                ("assets", "সম্পদ পরিচালনা", lambda: self.select_tab("assets"), SLATE),
+                ("decline", "কিনব না (নিলাম)", lambda: self.send_cmd("DECLINE"), SLATE),
                 ("bail", "জামিন", lambda: self.send_cmd("PAY_BAIL"), SLATE),
                 ("card", "জেলমুক্তি কার্ড", lambda: self.send_cmd("USE_CARD"), SLATE),
                 ("trade", "লেনদেন", self.open_trade_dialog, SLATE),
                 ("bankrupt", "দেউলিয়া", lambda: self.send_cmd("BANKRUPT"), RED_WASH)]
-        for c, (key, text, cmd, accent) in enumerate(spec):
-            b = flat_button(sec, text, cmd, accent, font=ui(11, True), padx=14)
-            b.grid(row=0, column=c, sticky="nsew", padx=(0 if c == 0 else 3, 0))
-            sec.grid_columnconfigure(c, weight=1)
+        for key, text, cmd, accent in spec:
+            b = flat_button(sec, text, cmd, accent, font=ui(fs(11), True), padx=round(11*K), pady=2)
             self.buttons[key] = b
         self.spect_banner = tk.Label(parent, text="দর্শক মোড — আপনি খেলা দেখছেন; চ্যাট করা যাবে",
                                      bg=PANEL2, fg=GOLD, font=ui(12, True), pady=8)
@@ -1345,12 +1346,34 @@ class GameWindow:
         self.c_timer = label(m+w/2-23, 30, fs(12), GOLD_HI, "e", True)
         self.c_bank = label(m+w/2-24, self.canvas_size-28, fs(10), PAPER, "e", True)
         self.c_sub = label(m, m+95*u, fs(12), PAPER, bold=True, tags=("center","overview"))
-        cv.itemconfigure(self.c_sub,width=380*u,justify="center")
+        cv.itemconfigure(self.c_sub,width=.61*self.table.square.width,justify="center")
         self.tile_caption = label(m-w/2+24, self.canvas_size-29, fs(12), GOLD_HI,"w",True)
         cv.itemconfigure(self.tile_caption,text="ঘরে ক্লিক করে দলিল দেখুন")
-        cv.create_text(m,m-21*u,text="ধনী হবার মজার খেলা",font=disp(fs(19)),fill=GOLD_HI,
+        cv.create_text(m,m-.207*self.table.square.width,text="ধনী হবার মজার খেলা",font=disp(fs(19)),fill=GOLD_HI,
                        tags=("center","overview"))
+        self._layout_center()
         self._start_font_warmup()
+
+    def _layout_center(self):
+        cv, m = self.canvas, mid()
+        square = self.table.mode == "square" and not self._turning
+        w = self.table.square.width
+        edge = w * .33 if square else self.table_width/2 - 26
+        top = m - .32*w if square else 30
+        bottom = m + .32*w if square else self.canvas_size - 28
+        cv.coords(self.c_turn, m-edge, top)
+        cv.coords(self.c_timer, m+edge, top)
+        cv.itemconfigure(self.c_turn, state="hidden" if self._turning else "normal")
+        if self._turning:
+            cv.coords(self.c_timer, m, 26)
+        cv.itemconfigure(self.c_timer, anchor="center" if self._turning else "e")
+        cv.coords(self.c_foot, m-edge, top+26*K)
+        cv.coords(self.tile_caption, m-edge, bottom)
+        cv.coords(self.c_bank, m+edge, bottom)
+        cv.coords(self.c_sub, m, m+.15*w)
+        cv.itemconfigure("overview", state="normal" if square and not self.animating() else "hidden")
+        for item in (self.c_bank, self.tile_caption, self.c_foot):
+            cv.itemconfigure(item, state="normal" if square else "hidden")
 
     def _start_font_warmup(self):
         """Tk builds a font the first time a size is used (~50-70 ms each). Draw every popup, card,
@@ -1488,6 +1511,7 @@ class GameWindow:
             if d.get("replaced"):
                 self.primary_cmd = None
                 self.state = None
+                self.canvas.itemconfigure(self.turn_window, state="hidden")
                 self.action_bar.grid_remove()
                 self.add_event("অন্য সংযোগে খেলা চলছে। এই উইন্ডোটি বন্ধ করুন।", "error")
             if d.get("resumable"):          # server restarts from its autosave: net_client reconnects
@@ -1532,7 +1556,6 @@ class GameWindow:
                 moves.append(e)
             elif kind == "dice" and isinstance(e.get("dice"), list) and dice is None:
                 dice = e["dice"]
-                self.sfx("dice")
             elif kind in ("collect", "pay") and to_me:
                 self.sfx("money")
                 self.toast(text, "good")
@@ -1601,6 +1624,8 @@ class GameWindow:
 
     def on_state(self, d):
         # A timed auction, game over or unrelated snapshot supersedes the presentation.
+        if d.get("auction") or d["state"] != "playing":
+            self._end_card()
         if not self._expect_companion or d.get("auction") or d["state"] != "playing":
             self._finish_animation(snap=False)
         self._expect_companion = False
@@ -1662,11 +1687,10 @@ class GameWindow:
         t0 = time.perf_counter()
         s = self.state
         if s and self.board:
-            self.table.update(s, self.token_colors())
             self._update_center(s)
-            if not self.anim_pos:
+            if not self.animating():
+                self.table.update(s, self.token_colors())
                 self._place_tokens()
-            if self._tumble_faces is None:
                 self._draw_dice()
             self._update_overlay(s)
         self.refresh_panels()
@@ -1859,8 +1883,13 @@ class GameWindow:
             self._send("CHAT", {"text": text[:200]})
             self.chat_var.set("")
 
+    def _current_deed(self):
+        if self.my_turn() and not self.animating():
+            tile = self.state.get("pending_buy")
+            self.open_deed_popup(self.me()["pos"] if tile is None else tile)
+
     def on_primary(self):
-        if self.primary_cmd:
+        if self.primary_cmd and not self.animating():
             self.primary_cmd()
 
     def bid(self, amount):
@@ -2012,6 +2041,8 @@ class GameWindow:
     def _ensure_token(self, p, count, current):
         pid = p["id"]
         size = self.table.view.width * (.051 if count == 1 else .029 if count == 2 else .022 if count < 5 else .016)
+        if self.table.mode == "square":
+            size = self.table.view.width * (.036 if count == 1 else .029 if count == 2 else .021)
         image = self.atlas.get(p["token"],size)
         style = (image, current)
         if self.token_styles.get(pid) == style:
@@ -2067,22 +2098,50 @@ class GameWindow:
             cv.tag_raise(f"p{pid}")
         self._raise_overlays()
 
-    def _camera_view(self, close):
-        if self.table.close == close:
-            return
+    def _camera_view(self, mode):
         self.leave_board(None)
-        self.table.paint(self.board, close)
+        self.table.paint(self.board, mode)
         self.tok_xy.clear()
         self.token_styles.clear()
-        self.table.update(self.state, self.token_colors())
+        self.table.update(self.state, self.token_colors(), show_focus=mode == "square")
         self._place_tokens()
-        cv = self.canvas
-        cv.delete("landing")
-        for tag in ("overview", "fair", "dice"):
-            cv.itemconfigure(tag, state="hidden" if close else "normal")
-        cv.tag_raise("dice")
-        cv.tag_raise("fair")
+        self.canvas.delete("landing")
+        self._layout_center()
         self._raise_overlays()
+
+    def _turn_board(self, returning, dice=None):
+        """Animate the board perimeter. Keep the server clock and network poll running."""
+        self._turning = True
+        self.leave_board(None)
+        self.canvas.delete("landing", "fair", "dice")
+        self._keys.pop("dice", None)
+        self.table.begin_turn(self.board, returning, self.state, self.anim_pos, self.token_colors())
+        self._layout_center()
+        start = time.monotonic()
+
+        def frame():
+            t = min(1, (time.monotonic() - start) * 1000 / motion.TURN_MS)
+            self.table.turn_frame(t)
+            if t < 1:
+                self._anim_job = self.root.after(FRAME_MS, frame)
+                return
+            self._anim_job = None
+            self.table.end_turn()
+            self._turning = False
+            if returning:
+                self._finish_animation()
+            else:
+                self._camera_view("throw")
+                self._start_tumble(dice)
+
+        frame()
+
+    def _return_to_board(self):
+        self._anim_job = None
+        if self.table.mode == "square":
+            self._finish_animation()
+        else:
+            self._turn_board(True)
 
     # ---------------------------------------------------------------- animation (after() only)
     def _start_animation(self, moves, dice):
@@ -2108,10 +2167,20 @@ class GameWindow:
         if self.practice_room:
             self.practice_room.presentation_ready.clear()
         self._end_card()
+        if self.canvas.find_withtag("toast") and self.camera:
+            # Keep transaction notices above the throw.
+            self.canvas.move("toast", 0, 45 - (mid() - .218*self.table.square.width))
+        self.primary_cmd = None
+        self.canvas.itemconfigure(self.turn_window, state="hidden")
+        self.canvas.itemconfigure("overview", state="hidden")
+        self.canvas.delete("fair", "dice")
+        self._keys.pop("dice", None)
         self.anim_queue = steps
         if steps:
             self._place_tokens()
-        if dice:
+        if dice and self.camera:
+            self._turn_board(False, dice)
+        elif dice:
             self._start_tumble(dice)
         else:
             self._anim_job = self.root.after_idle(self._anim_next_square)
@@ -2119,11 +2188,11 @@ class GameWindow:
     def _anim_next_square(self):
         self._anim_job = None
         if not self.anim_queue or not self.state:
-            self._finish_animation()
+            self._return_to_board()
             return
         pid, path = self.anim_queue[0]
         if self.camera and not self.table.close:
-            self._camera_view(True)
+            self._camera_view("follow")
         if pid not in self.tok_xy:
             self._finish_animation()
             return
@@ -2173,7 +2242,7 @@ class GameWindow:
         elif not last:
             self._anim_job = self.root.after_idle(self._anim_next_square)
         else:
-            self._anim_job = self.root.after(motion.LAND_MS, self._finish_animation)
+            self._anim_job = self.root.after(motion.LAND_MS, self._return_to_board)
 
     def _pose_token(self, pid, x, y, direction, hop, jumping, accent):
         width = self.token_styles[pid][0].width()
@@ -2193,19 +2262,20 @@ class GameWindow:
         )
 
     def _finish_animation(self, snap=True):
+        busy = self.animating() or self.table.mode != "square"
         self._stop_tumble()
         if self._anim_job is not None:
             self.root.after_cancel(self._anim_job)
             self._anim_job = None
-        busy = bool(self.anim_pos or self.anim_queue)
         self.anim_queue, self.anim_pos = [], {}
-        if self.table and self.table.close:
-            self._camera_view(False)
-        elif busy:
-            self.token_styles.clear()  # restore the resting pose after an interrupted hop
-        if busy and snap and self.state:
-            self._place_tokens()
-        elif busy:
+        if self._turning:
+            self.table.end_turn()
+            self._turning = False
+        if busy:
+            self._camera_view("square")
+            self._keys.pop("dice", None)
+            self._draw_dice()
+            self._draw_fair_badge()
             self.request_render()
         card, self._landing_card = self._landing_card, None
         if snap and card:
@@ -2214,9 +2284,10 @@ class GameWindow:
             self.practice_room.presentation_ready.set()
 
     def animating(self) -> bool:
-        return bool(self.anim_pos or self.anim_queue or self._tumble_faces is not None)
+        return bool(self._turning or self.anim_pos or self.anim_queue or self._tumble_faces is not None)
 
     def _start_tumble(self, final):
+        self.sfx("dice")
         self._final_dice = list(final)
         self._impacts = 0
         self._throw_start = time.monotonic()
@@ -2240,19 +2311,18 @@ class GameWindow:
         self._tumble_job = self.root.after(FRAME_MS, self._tumble_step)
 
     def _begin_walk(self):
+        if not self.anim_queue:
+            self._return_to_board()
+            return
         self._tumble_job = self._tumble_faces = None
+        self.canvas.delete("dice")
         self._keys.pop("dice", None)
-        self._draw_dice(self._final_dice)
-        self._draw_fair_badge()
         self._anim_next_square()
 
     def _stop_tumble(self):
         if self._tumble_job is not None:
             self.root.after_cancel(self._tumble_job)
-            self._tumble_job = self._tumble_faces = None
-            self._keys.pop("dice", None)
-            self._draw_dice()
-            self._draw_fair_badge()
+        self._tumble_job = self._tumble_faces = None
 
     def _draw_dice(self, faces=None):
         cv, tumble = self.canvas, self._tumble_faces
@@ -2263,8 +2333,8 @@ class GameWindow:
             return
         self._keys["dice"] = key
         cv.delete("dice")
-        cv.itemconfigure("overview", state="hidden" if tumble or self.table.close else "normal")
-        u, m = self.board_width / 1000, mid()
+        cv.itemconfigure("overview", state="hidden" if self.animating() else "normal")
+        u, m = self.table.square.width / 800, mid()
         if tumble:
             large = self.camera and self.board_width >= 800
             for pose, value in zip(tumble, self._final_dice):
@@ -2285,10 +2355,10 @@ class GameWindow:
         elif faces and len(faces) == 2:
             for k, value in enumerate(faces):
                 cv.create_image(
-                    m + (k - 0.5) * 72 * u, m + 33 * u, image=self.atlas.get(value + 5, 64 * u), tags="dice"
+                    m + (k - 0.5) * 72 * u, m - 97 * u, image=self.atlas.get(value + 5, 64 * u), tags="dice"
                 )
             if faces[0] == faces[1]:
-                cv.create_text(m-115*u,m+33*u,text="জোড়া",fill=GOLD_HI,font=ui(fs(11),True),tags="dice")
+                cv.create_text(m-115*u,m-97*u,text="জোড়া",fill=GOLD_HI,font=ui(fs(11),True),tags="dice")
         self._raise_overlays()
 
     def _draw_fair_badge(self):
@@ -2299,7 +2369,7 @@ class GameWindow:
         if ok is None:
             return
         m = mid()
-        x, y = m + .09*self.board_width, m + .033*self.board_width
+        x, y = m + .11*self.table.square.width, m - .12125*self.table.square.width
         ic = 10 * K                                      # icon box, drawn with 2 px lines (no emoji)
         t = cv.create_text(x + ic + 6, y, text="ন্যায্য" if ok else "যাচাই ব্যর্থ", anchor="w", fill=TEXT,
                            font=ui(fs(9), True), tags="fair")
@@ -2321,6 +2391,7 @@ class GameWindow:
         """The drawn সুযোগ / ভাগ্য card slides up from its deck and stays on the felt for ~3 s."""
         if not self.board:
             return
+        self.canvas.itemconfigure(self.turn_window, state="hidden")
         deck = e.get("deck") if e.get("deck") in ("chance", "community") else "chance"
         text = e.get("bn") or ""
         body = text.split(": ", 1)[1] if ": " in text else text
@@ -2332,11 +2403,12 @@ class GameWindow:
         self._end_card()
         w, h = 236 * K, 156 * K
         m0 = mid()
-        x, y = m0 - w / 2, m0 - 4 * K
+        x, y = m0 - w / 2, m0 - h / 2
         art.draw_card_face(cv, deck, card, x, y, w, h, FONTS, ("cardpop",))
         dx, dy = self.deck_xy.get(deck, (m0, m0))
         sx, sy = dx - (x + w / 2), dy - (y + h / 2)
         cv.move("cardpop", sx, sy)                    # start on the deck, then glide to the centre
+        cv.tag_bind("cardpop", "<Button-1>", lambda _: self._dismiss_card())
         self._card_anim(sx, sy, 0)
 
     def _card_anim(self, sx, sy, k, frames=12):
@@ -2349,7 +2421,11 @@ class GameWindow:
             self._raise_overlays()
             self._jobs["card"] = self.root.after(FRAME_MS, self._card_anim, sx, sy, k + 1, frames)
         else:
-            self._jobs["card"] = self.root.after(CARD_MS, self._end_card)
+            self._jobs["card"] = self.root.after(CARD_MS, self._dismiss_card)
+
+    def _dismiss_card(self):
+        self._end_card()
+        self.refresh_actions()
 
     def _end_card(self):
         job = self._jobs.pop("card", None)
@@ -2417,13 +2493,11 @@ class GameWindow:
         self._toast_job = None
         self.canvas.delete("toast")
         if not self._toast_q or not self.alive:
-            if self.alive and hasattr(self, "c_foot"):
-                self.canvas.itemconfigure(self.c_foot, state="normal")
             return
         text, kind = self._toast_q.pop(0)
         cv, m = self.canvas, mid()
         border = {"mine": GOLD, "good": GREEN, "bad": RED}.get(kind, MUTED)
-        y = 45
+        y = m - .218*self.table.square.width if self.table.mode == "square" and not self.animating() else 45
         t = cv.create_text(m, y + 14, text=text, fill=TEXT, width=.39*self.table_width, justify="center",
                            font=ui(fs(10.5), True), tags="toast")
         x0, y0, x1, y1 = cv.bbox(t)
@@ -2431,7 +2505,6 @@ class GameWindow:
                          tags="toast")
         cv.tag_raise(t)
         hold = TOAST_MS if not self._toast_q else 1100      # hurry when more are waiting
-        cv.itemconfigure(self.c_foot, state="normal")
         self._toast_anim(box, t, border, 0, hold)
 
     def _toast_anim(self, box, t, border, k, hold):
@@ -2798,18 +2871,25 @@ class GameWindow:
     def refresh_actions(self):
         """One big primary button for the most likely legal action, plus the secondary ones."""
         s, me = self.state, self.me()
+        self.canvas.itemconfigure(self.turn_window, state="hidden")
+        self.primary_cmd = None
         if self.spectator:
             self.action_bar.grid_remove()
             self.spect_banner.grid(row=3, column=0, sticky="ew", pady=(6, 0))
             return
         self.spect_banner.grid_remove()
+        if not s or self.animating() or s.get("auction") or self.canvas.find_withtag("cardpop"):
+            return
+        if s["state"] == "playing" and not self.my_turn():
+            return
+        if s["state"] == "over":
+            return
+        self.canvas.itemconfigure(self.turn_window, state="normal")
         self.action_bar.grid()
-        phase = s.get("phase") if s else None
+        phase = s.get("phase")
         my_turn = self.my_turn()
         cmd, text, accent, enabled = None, "অপেক্ষা করুন…", GOLD, False
-        if not s:
-            text = "সংযোগ হচ্ছে…"
-        elif s.get("state") == "lobby":
+        if s.get("state") == "lobby":
             if self.practice_room:
                 text = "খেলা শুরু হচ্ছে…" if self.practice_room.bots else "নিয়ম দেখে শুরু করুন"
             elif s.get("host_id") == self.my_id:
@@ -2818,13 +2898,6 @@ class GameWindow:
                 text = "খেলা শুরু করুন" if n >= 2 else "আরও খেলোয়াড়ের অপেক্ষা…"
             else:
                 text = "হোস্টের খেলা শুরু করার অপেক্ষা…"
-        elif s.get("state") == "over":
-            cmd, text, enabled = self.show_game_over, "ফলাফল ও পরিসংখ্যান দেখুন", True
-        elif me and me.get("bankrupt"):
-            text = "আপনি দেউলিয়া — খেলা দেখছেন"
-        elif not my_turn:
-            text = ("নিলাম চলছে — বোর্ডে ডাক দিন" if phase == "auction"
-                    else f"অপেক্ষা: {self.pname(s.get('current'))}-এর চাল")
         elif phase == "roll":
             cmd, text, enabled = (lambda: self.send_cmd("ROLL")), "পাশা ফেলুন", True
         elif phase == "buy":
@@ -2837,8 +2910,6 @@ class GameWindow:
         elif phase == "debt":
             cmd, text, enabled, accent = (lambda: self.select_tab("assets")), \
                 f"ঋণ {taka(-me['cash'])} — বাড়ি বিক্রি বা বন্ধক দিন", True, RED
-        elif phase == "auction":
-            text = "নিলাম চলছে — বোর্ডে ডাক দিন"
         self.primary_cmd = cmd if enabled else None
         set_button(self.primary, enabled, accent=accent, text=text)
         rules = self.board["rules"] if self.board else {}
@@ -2846,15 +2917,23 @@ class GameWindow:
         self.buttons["bail"].config(text=f"জামিন  {taka(bail)}")
         self.buttons["decline"].config(text="নিলামে দিন" if rules.get("auction_enabled") else "কিনব না")
         enable = {
+            "deed": my_turn and phase in ("buy","act"),
+            "assets": my_turn and phase in ("buy", "act", "roll"),
             "decline": my_turn and phase == "buy",
             "bail": my_turn and phase == "roll" and bool(me and me.get("in_jail") and me["cash"] >= bail),
             "card": my_turn and phase == "roll" and bool(me and me.get("in_jail") and me.get("jail_cards")),
             "trade": self.can_propose_trade(),
             "bankrupt": my_turn and phase == "debt",
         }
+        column = 0
+        for c in range(3):
+            self.secondary.grid_columnconfigure(c, weight=0)
         for key, b in self.buttons.items():
             if enable[key]:
-                b.grid()
+                row, col = divmod(column, 3)
+                self.secondary.grid_columnconfigure(col, weight=1)
+                b.grid(row=row, column=col, padx=2, pady=1, sticky="ew")
+                column += 1
                 set_button(b, True)
             else:
                 b.grid_remove()
@@ -2914,7 +2993,8 @@ class GameWindow:
         tiles = s.get("tiles", {})
         mine = sorted(int(k) for k, v in tiles.items() if v.get("owner") == self.my_id)
         bank = s.get("bank") or {}
-        acts = {tid: self.tile_actions(tid) for tid in mine}
+        acts = {tid: {key: legal and not self.animating() for key, legal in self.tile_actions(tid).items()}
+                for tid in mine}
         key = (tuple((t, tiles[str(t)].get("houses", 0), bool(tiles[str(t)].get("mortgaged"))) for t in mine),
                me and me["cash"], me and me.get("net_worth"), repr(bank), self.spectator,
                tuple(tuple(sorted(a.items())) for a in acts.values()))
@@ -3007,7 +3087,7 @@ class GameWindow:
 
     # ---------------------------------------------------------------- mouse: hover tooltip, click menu
     def tile_at(self, x, y):
-        return self.table.hit(x, y) if self.table and self.board else None
+        return self.table.hit(x, y) if self.table and self.board and not self.animating() else None
 
     def leave_board(self, event):
         self._hover_tile = None

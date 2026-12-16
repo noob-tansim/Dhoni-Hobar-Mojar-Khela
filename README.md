@@ -19,7 +19,7 @@ Run `python client_gui.py` or double-click `demo_local.bat`. The launcher uses t
 | --- | --- |
 | [![Tabletop view](docs/screens/tabletop.png)](docs/screens/tabletop.png) | [![Camera close-up](docs/screens/follow.png)](docs/screens/follow.png) |
 
-The camera follows each move and returns to the full board for decisions. Hover over a tile to preview its deed or click it for details. See the [development roadmap](ROADMAP.md) for the next milestones.
+Choose **পাশা ফেলুন** in the center of the square board. The board tilts for the throw, follows the piece and returns to the square view for purchases, deeds and the next turn. Turn off automatic close-ups in Settings to stay on the square board. Hover over a tile to preview its deed or click it for details. See the [development roadmap](ROADMAP.md) for the next milestones.
 
 ## Play the published Windows release
 
