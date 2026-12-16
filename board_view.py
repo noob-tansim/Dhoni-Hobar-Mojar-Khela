@@ -63,20 +63,26 @@ class View:
         return None
 
     def occupants(self, tile, count):
-        # Reserve the upper part of each square for its name. Arrange pieces
-        # along the lower edge, keeping the middle free for the price/owner.
-        x0, _, x1, y1 = bounds(tile)
-        u = (x0 + x1) / 2
-        side = tile // 10
-        if tile % 10:
-            if side in (1, 3):
-                u += -0.013 if side == 1 else 0.013
-            elif side == 2:
-                y1 -= 0.028
-        gap = 0.027 if tile % 10 and side in (0, 2) else 0.034
-        if count <= 2:
-            return [self.project(u + gap * sign, y1 - 0.007) for sign in (1, -1)[:count]]
-        return [self.project(u + (k % 3 - 1) * gap, y1 - 0.006 - (k // 3) * 0.027) for k in range(count)]
+        """Place sprite centers in the tile's own rectangle before projecting it."""
+        if not count:
+            return []
+        if count == 1:
+            return [self.point(tile)]
+
+        x0, y0, x1, y1 = bounds(tile)
+        # Fill one diagonal, then the other. The third piece shares a row
+        # with the first and a column with the second.
+        # The larger corner spaces have room for a tighter group below the title.
+        lo = 0.36 if tile % 10 == 0 and count <= 4 else 0.28
+        hi = 1 - lo
+        slots = [(hi, lo), (lo, hi), (lo, lo), (hi, hi)]
+        if count == 5:
+            slots.append((0.5, 0.5))
+        elif count == 6:
+            slots = [(u, v) for v in (0.28, 0.72) for u in (0.22, 0.5, 0.78)]
+            if y1 - y0 > x1 - x0:
+                slots = [(v, u) for u, v in slots]
+        return [self.project(x0 + u * (x1 - x0), y0 + v * (y1 - y0)) for u, v in slots[:count]]
 
 
 class SquareView(View):

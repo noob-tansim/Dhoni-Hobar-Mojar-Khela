@@ -250,7 +250,7 @@ class Table:
         for item, token, x, y, ex, ey, n in self.turn_tokens:
             image = self.atlas.get(token, width * token_size(n))
             self.cv.itemconfigure(item, image=image)
-            self.cv.coords(item, x + (ex - x) * t, y + (ey - y) * t - image.height() * 0.32)
+            self.cv.coords(item, x + (ex - x) * t, y + (ey - y) * t)
 
     def end_turn(self):
         self.cv.delete("turning")

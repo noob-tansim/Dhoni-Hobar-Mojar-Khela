@@ -2126,9 +2126,10 @@ class GameWindow:
         x, y = self.tok_xy.setdefault(pid, (0.0, 0.0))
         cv.delete(tag)
         r = image.width()/2
-        cv.create_oval(x-r*.88, y-r*.3, x+r*.96, y+r*.32, fill="#573929",
+        shadow_y = y + image.height() * .32
+        cv.create_oval(x-r*.88, shadow_y-r*.3, x+r*.96, shadow_y+r*.32, fill="#573929",
                        outline=GOLD if current else "#553c37", width=2, tags=("world","tok",tag,f"shadow{pid}"))
-        cv.create_image(x, y-r*.64, image=image, tags=("world","tok",tag,f"figure{pid}"))
+        cv.create_image(x, y, image=image, tags=("world","tok",tag,f"figure{pid}"))
         cv.move(tag, *self.table.offset)
 
     def _targets(self):
@@ -2307,6 +2308,8 @@ class GameWindow:
         hop = motion.hop_at(t, last, corner)
         if hop.travel == 1 and not self._touched_down:
             self._touched_down = True
+            # Resize the whole group as soon as the walker joins or leaves a shared tile.
+            self._place_tokens()
             self.sfx("land" if last else "step")
         for pid, (ex, ey) in end.items():
             if pid not in self.tok_xy:
@@ -2335,16 +2338,18 @@ class GameWindow:
             self._anim_job = self.root.after(motion.LAND_MS, self._anim_next_square)
 
     def _pose_token(self, pid, x, y, direction, hop, jumping, accent):
-        width = self.token_styles[pid][0].width()
-        img = self.atlas.hopping(self.player(pid)["token"], direction * hop.lean, width)
+        resting = self.token_styles[pid][0]
+        width = resting.width()
+        img = self.atlas.hopping(self.player(pid)["token"], direction * hop.lean, width) if hop.height else resting
         lift = width * hop.height * (1.15 if jumping else 0.57 if accent else 0.44)
         dx, dy = self.table.offset
         x, y = x + dx, y + dy
         cv = self.canvas
         cv.itemconfigure(f"figure{pid}", image=img)
-        cv.coords(f"figure{pid}", x, y - img.height() * 0.32 - lift)
+        cv.coords(f"figure{pid}", x, y - lift)
         r = width * (0.45 - 0.18 * hop.height)
-        cv.coords(f"shadow{pid}", x - r, y - r * 0.34, x + r, y + r * 0.34)
+        shadow_y = y + img.height() * .32
+        cv.coords(f"shadow{pid}", x - r, shadow_y - r * 0.34, x + r, shadow_y + r * 0.34)
         cv.itemconfigure(
             f"shadow{pid}",
             fill=mix("#573929", "#b79062", hop.height * 0.72),

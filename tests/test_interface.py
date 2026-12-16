@@ -68,6 +68,22 @@ class InterfaceTest(unittest.TestCase):
                     for xx, yy in centers[:i]:
                         self.assertGreater((x - xx) ** 2 + (y - yy) ** 2, (0.015 * width) ** 2)
 
+    def test_shared_tile_patterns_are_centered_before_projection(self):
+        view = SquareView(1000, 500, 500)
+        for tile in range(40):
+            x, y = view.point(tile)
+            self.assertEqual(view.occupants(tile, 1), [(x, y)])
+            a, b, c, d = view.occupants(tile, 4)
+            self.assertEqual(view.occupants(tile, 2), [a, b])
+            self.assertEqual(view.occupants(tile, 3), [a, b, c])
+            self.assertEqual(c, (b[0], a[1]))
+            self.assertEqual(d, (a[0], b[1]))
+            for p, q in ((a, b), (c, d)):
+                self.assertAlmostEqual((p[0] + q[0]) / 2, x)
+                self.assertAlmostEqual((p[1] + q[1]) / 2, y)
+                self.assertNotEqual(p[0], q[0])
+                self.assertNotEqual(p[1], q[1])
+
     def test_guide_uses_room_rules(self):
         text = str(gui.guide_pages({"auction_enabled": False, "trade_enabled": False,
                                    "starting_cash": 1200, "jail_bail": 65}, 8))
