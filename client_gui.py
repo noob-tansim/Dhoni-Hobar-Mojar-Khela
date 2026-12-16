@@ -1065,7 +1065,7 @@ class GameWindow:
         self.sound.set_enabled(not mute)
         self.net = net
         self.outgoing = None if net is not None else queue.Queue(maxsize=24)
-        root.resizable(True, True)
+        root.resizable(False, False)
         self._fit_to_screen(screen)
         self._build_ui()
         self._set_title()
@@ -1105,33 +1105,43 @@ class GameWindow:
     def _fit_to_screen(self, screen):
         """Size the board from the usable screen height so everything fits (1366x768 and up)."""
         if screen:
-            wx, wy, ww, wh = 0, 0, screen[0], screen[1] - 48          # assume a 48 px taskbar
+            wx, wy, ww, wh = 0, 0, screen[0], screen[1] - 48  # assume a 48 px taskbar
         else:
             wa = work_area()
             sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
             wx, wy, ww, wh = wa if wa else (0, 0, sw, sh - 48)
-        client_h = max(520, wh - 44)                                   # minus title bar and borders
-        canvas = min(1060, client_h - 2 * PAD)
-        self.board_width = max((w for w in WIDTHS if w*1.04 <= ww-500 and w*.74 <= canvas), default=600)
-        self.table_width = round(self.board_width*1.04)
-        set_board_scale(canvas)
-        self.canvas_size = canvas
-        client_w = min(ww - 16, self.table_width + 3 * PAD + 720)
-        self.side_w = max(460, client_w - self.table_width - 3 * PAD)
-        x = wx + max(0, (ww - client_w - 16) // 2)
-        self.root.geometry(f"{client_w}x{client_h}+{x}+{wy}")
-        self.root.minsize(client_w, client_h)
+        edge = min(1140, ww - 16, wh - 44)
+        self.table_width = edge
+        self.strip_height = round(edge * 0.088)
+        self.footer_height = max(34, round(edge * 0.054))
+        self.canvas_size = edge - self.strip_height - self.footer_height
+        self.board_width = max((w for w in WIDTHS if w * 1.04 <= edge), default=WIDTHS[0])
+        self.panel_width = min(edge - 28, 810)
+        set_board_scale(self.canvas_size)
+        x = wx + max(0, (ww - edge - 16) // 2)
+        y = wy + max(0, (wh - edge - 44) // 2)
+        self.root.minsize(1, 1)
+        self.root.geometry(f"{edge}x{edge}+{x}+{y}")
 
     def _build_ui(self):
-        r, ff = self.root, self.ff
+        r = self.root
         r.configure(bg=BG)
-        r.grid_rowconfigure(0, weight=1)
-        r.grid_columnconfigure(1, weight=1)
-        left = round(mid() - self.table_width/2)
-        self.canvas = tk.Canvas(r, width=self.table_width, height=self.canvas_size, bg=BG, highlightthickness=0,
-                                scrollregion=(left, 0, left+self.table_width, self.canvas_size))
+        self.cards = tk.Canvas(
+            r, bg=BG, width=self.table_width, height=self.strip_height, highlightthickness=0, cursor="hand2"
+        )
+        self.cards.grid(row=0, column=0)
+        self.cards.bind("<Button-1>", lambda _: self.select_tab("players"))
+        left = round(mid() - self.table_width / 2)
+        self.canvas = tk.Canvas(
+            r,
+            width=self.table_width,
+            height=self.canvas_size,
+            bg=BG,
+            highlightthickness=0,
+            scrollregion=(left, 0, left + self.table_width, self.canvas_size),
+        )
         self.canvas.xview_moveto(0)
-        self.canvas.grid(row=0, column=0, padx=PAD, pady=PAD, sticky="n")
+        self.canvas.grid(row=1, column=0)
         self.canvas.bind("<Button-1>", self.on_click)
         self.canvas.bind("<Motion>", self.on_motion)
         self.canvas.bind("<Leave>", self.leave_board)
@@ -1139,47 +1149,83 @@ class GameWindow:
         self._draw_table()
         self.table = Table(self.canvas, self.board_width, mid(), self.atlas, self.pieces, ui)
 
-        side_panel = self.sidebar = tk.Frame(r, bg=PANEL, padx=8, pady=6)
-        side_panel.grid(row=0, column=1, sticky="nsew", padx=(0, PAD), pady=PAD)
-        side_panel.grid_columnconfigure(0, weight=1)
-        side_panel.grid_rowconfigure(5, weight=1)
-        top = tk.Frame(side_panel, bg=PANEL)
-        top.grid(row=0, column=0, sticky="ew")
-        self.status = tk.Label(top, text="", bg=PANEL, fg=MUTED, font=ui(10), anchor="w")
-        self.status.config(font=ui(11, True), width=1)
-        self.status.pack(side="left", fill="x", expand=True)
-        items = [("নিয়ম", self.show_rules)]
-        items.insert(0,("মেনু",self.options))
-        for text, action in items:
-            btn = flat_button(top, text, action, PANEL2, font=ui(10, True), padx=10, pady=3)
-            set_button(btn, True)
-            btn.pack(side="right", padx=(6, 0))
-        tk.Checkbutton(top, text="শব্দ", variable=self.sound_on, bg=PANEL, fg=TEXT, selectcolor=FIELD,
-                       command=self.toggle_effects,
-                       activebackground=PANEL, activeforeground=GOLD, font=ui(10)).pack(side="right")
-        self._update_status_label()
+        self._build_action_bar()
+        self._build_footer()
+        self._build_details()
+        self.refresh_panels()
 
-        self.cards = tk.Canvas(side_panel, height=10, bg=PANEL, highlightthickness=0)
-        self.cards.grid(row=1, column=0, sticky="ew", pady=(4, 0))
-        self._build_action_bar(side_panel)
-        self._build_trade_card(side_panel)
-        self.nb = ttk.Notebook(side_panel)
+    def _build_footer(self):
+        footer = tk.Frame(self.root, bg=BG, height=self.footer_height, width=self.table_width)
+        footer.grid(row=2, column=0)
+        footer.grid_propagate(False)
+        footer.grid_rowconfigure(0, weight=1)
+        self.shortcuts = {}
+        for col, (key, label, command) in enumerate(
+            (
+                ("menu", "মেনু", self.options),
+                ("rules", "নিয়ম", self.show_rules),
+                ("events", "ঘটনা", lambda: self.select_tab("events")),
+                ("chat", "চ্যাট", lambda: self.select_tab("chat")),
+                ("stats", "পরিসংখ্যান", lambda: self.select_tab("stats")),
+                ("net", "● সংযোগ", lambda: self.select_tab("net")),
+            )
+        ):
+            footer.grid_columnconfigure(col, weight=1, uniform="links")
+            btn = flat_button(footer, label, command, PANEL, font=ui(fs(12), True), padx=1, pady=0)
+            btn.grid(row=0, column=col, padx=2, pady=(3, 4), sticky="nsew")
+            set_button(btn, True)
+            self.shortcuts[key] = btn
+
+    def _build_details(self):
+        # The notebook floats over the board so its contents cannot resize the window.
+        panel = self.details = tk.Frame(
+            self.root, bg=PANEL, highlightbackground=GOLD, highlightthickness=1, padx=8, pady=6
+        )
+        panel.grid_columnconfigure(0, weight=1)
+        panel.grid_rowconfigure(5, weight=1)
+        top = tk.Frame(panel, bg=PANEL)
+        top.grid(row=0, column=0, sticky="ew")
+        self.status = tk.Label(top, text="", bg=PANEL, fg=MUTED, font=ui(10), width=1, anchor="w")
+        self.status.pack(side="left", fill="x", expand=True)
+        close = flat_button(top, "বোর্ডে ফিরুন  ×", self.hide_details, GOLD, font=ui(10, True), padx=10)
+        set_button(close, True)
+        close.pack(side="right")
+        self._update_status_label()
+        self.spect_banner = tk.Label(
+            panel,
+            text="দর্শক মোড — আপনি খেলা দেখছেন; চ্যাট করা যাবে",
+            bg=PANEL2,
+            fg=GOLD,
+            font=ui(11, True),
+            pady=4,
+        )
+        self._build_trade_card(panel)
+        self.nb = ttk.Notebook(panel)
         self.nb.grid(row=5, column=0, sticky="nsew", pady=(6, 0))
         self.tabs = {}
-        for key, title in (("events", "ঘটনা"), ("chat", "চ্যাট"), ("assets", "সম্পদ"),
-                           ("stats", "পরিসংখ্যান"), ("net", "নেটওয়ার্ক")):
+        for key, title in (
+            ("events", "ঘটনা"),
+            ("players", "খেলোয়াড়"),
+            ("chat", "চ্যাট"),
+            ("assets", "সম্পদ"),
+            ("stats", "পরিসংখ্যান"),
+            ("net", "নেটওয়ার্ক"),
+        ):
             f = tk.Frame(self.nb, bg=PANEL2, padx=6, pady=6)
             self.nb.add(f, text=title)
             self.tabs[key] = f
         self.nb.bind("<<NotebookTabChanged>>", self.on_tab_changed)
+        self.player_list = ScrollFrame(self.tabs["players"], height=80, bg=PANEL2)
+        self.player_list.pack(fill="both", expand=True)
+        self.player_details = tk.Canvas(self.player_list.inner, bg=PANEL2, highlightthickness=0, width=1)
+        self.player_details.pack(fill="x")
         self._build_events_tab()
         self._build_chat_tab()
         self._build_assets_tab()
         self._build_stats_tab()
         self._build_net_tab()
-        self.refresh_panels()
 
-    def _build_action_bar(self, parent):
+    def _build_action_bar(self):
         frame = tk.Frame(self.canvas, bg=GOLD, padx=1, pady=1)
         self.turn_window = self.canvas.create_window(mid(), mid(), window=frame, state="hidden")
         bar = self.action_bar = tk.Frame(frame, bg=PANEL, padx=6, pady=6)
@@ -1202,8 +1248,6 @@ class GameWindow:
         for key, text, cmd, accent in spec:
             b = flat_button(sec, text, cmd, accent, font=ui(fs(11), True), padx=round(11*K), pady=2)
             self.buttons[key] = b
-        self.spect_banner = tk.Label(parent, text="দর্শক মোড — আপনি খেলা দেখছেন; চ্যাট করা যাবে",
-                                     bg=PANEL2, fg=GOLD, font=ui(12, True), pady=8)
 
     def _build_trade_card(self, parent):
         ff = self.ff
@@ -1214,10 +1258,10 @@ class GameWindow:
         self.tr_title = tk.Label(box, text="", bg=bg, fg=GOLD, font=ui(11, True), anchor="w")
         self.tr_title.grid(row=0, column=0, columnspan=2, sticky="ew")
         self.tr_get = tk.Label(box, text="", bg=bg, fg=TEXT, font=ui(10), anchor="w", justify="left",
-                               wraplength=self.side_w - 190)
+                               wraplength=self.panel_width - 190)
         self.tr_get.grid(row=1, column=0, sticky="ew")
         self.tr_give = tk.Label(box, text="", bg=bg, fg=TEXT, font=ui(10), anchor="w", justify="left",
-                                wraplength=self.side_w - 190)
+                                wraplength=self.panel_width - 190)
         self.tr_give.grid(row=2, column=0, sticky="ew")
         btns = tk.Frame(box, bg=bg)
         btns.grid(row=0, column=1, rowspan=3, sticky="e", padx=(6, 0))
@@ -1303,7 +1347,7 @@ class GameWindow:
             ("fair_last", "শেষ যাচাই"), ("commit", "পরের ছক্কার কমিট"), ("render", "শেষ রেন্ডার সময়")])
         tk.Label(fair, text="কমিট–রিভিল: সার্ভার আগেই বীজের SHA-256 হ্যাশ (কমিট) জানায়, আপনার ক্লায়েন্ট একটি "
                             "nonce পাঠায়; চালের পর সার্ভার বীজ প্রকাশ করে আর ক্লায়েন্ট নিজেই মিলিয়ে দেখে।",
-                 bg=PANEL2, fg=MUTED, font=ui(9), wraplength=self.side_w // 2 - 48, justify="left").grid(
+                 bg=PANEL2, fg=MUTED, font=ui(9), wraplength=self.panel_width // 2 - 48, justify="left").grid(
             row=20, column=0, columnspan=2, sticky="w", pady=(3, 0))
 
     def _set_title(self):
@@ -1464,6 +1508,7 @@ class GameWindow:
             text += f"   ·   সাড়া সময় {bn_digits(round(rtt, 1))} ms"
         if self.server_name:
             text += f"   ·   রুম: {self.server_name}"
+        self.shortcuts["net"].config(fg=colors.get(self.conn_level, MUTED))
         if self.status.cget("text") != text:
             self.status.config(text=text, fg=colors.get(self.conn_level, MUTED))
 
@@ -1631,6 +1676,14 @@ class GameWindow:
         self._expect_companion = False
         prev = self.state
         self.state = d
+        if (d.get("auction") and not (prev or {}).get("auction")) or d["state"] == "over":
+            self.hide_details()
+        elif not d.get("auction") and d.get("trade") != (prev or {}).get("trade"):
+            offer = d.get("trade")
+            if offer and self.my_id in (offer["from"], offer["to"]):
+                self.select_tab("events")
+            elif not offer:
+                self.hide_details()
         # Open once, after WELCOME and the first complete snapshot. A reconnect
         # or a spectator watching an active game must never cover the board.
         if self.new_arrival and not self.spectator and d["state"] == "lobby":
@@ -1727,14 +1780,18 @@ class GameWindow:
     def add_chat(self, name, text):
         self._append(self.chat_log, f"{name}: {text}", "me" if name == self.name else "chat")
         self.add_event(f"{name}: {text}", "chat")
-        if self.nb.select() != str(self.tabs["chat"]):
+        if not self.details.winfo_ismapped() or self.nb.select() != str(self.tabs["chat"]):
             self.unread += 1
+            self.shortcuts["chat"].config(text=f"চ্যাট ({bn_digits(self.unread)})", fg=GOLD)
             self.nb.tab(self.tabs["chat"], text=f"চ্যাট ({bn_digits(self.unread)})")
 
     def on_tab_changed(self, _e=None):
         sel = self.nb.select()
-        if sel == str(self.tabs["chat"]) and self.unread:
+        if sel == str(self.tabs["players"]):
+            self._player_details()
+        if sel == str(self.tabs["chat"]) and self.unread and self.details.winfo_manager():
             self.unread = 0
+            self.shortcuts["chat"].config(text="চ্যাট", fg=TEXT)
             self.nb.tab(self.tabs["chat"], text="চ্যাট")
         if sel == str(self.tabs["stats"]):
             self.refresh_stats()
@@ -1744,7 +1801,18 @@ class GameWindow:
             self.update_net_tab()
 
     def select_tab(self, key):
+        self.hide_tooltip()
+        self.details.place(relx=.5, rely=.5, anchor="center", width=self.panel_width,
+                           height=round(self.canvas_size * .9))
+        self.details.lift()
         self.nb.select(self.tabs[key])
+        self.on_tab_changed()
+        if key == "chat":
+            self.chat_entry.focus_set()
+
+    def hide_details(self):
+        self.details.place_forget()
+        self.canvas.focus_set()
 
     def sfx(self, name):
         if self.sound_on.get():
@@ -1782,7 +1850,9 @@ class GameWindow:
     def escape(self, event):
         if not event.widget.winfo_exists() or event.widget.winfo_toplevel() != self.root or self.guide:
             return
-        if self.animating():
+        if self.details.winfo_ismapped():
+            self.hide_details()
+        elif self.animating():
             self._finish_animation()
         else:
             self.options()
@@ -1813,6 +1883,9 @@ class GameWindow:
                 if not value:
                     self._finish_animation()
 
+        tk.Checkbutton(top, text="শব্দ", variable=self.sound_on, command=self.toggle_effects,
+                       bg=BG, fg=TEXT, selectcolor=PANEL2, activebackground=BG,
+                       activeforeground=GOLD, font=ui(12)).pack(anchor="w", pady=5)
         for key, title in [("music", "আবহসংগীত"), ("camera", "স্বয়ংক্রিয় ক্লোজ-আপ")]:
             if not self.app and key == "music":
                 continue
@@ -2164,6 +2237,7 @@ class GameWindow:
         self._expect_companion = bool(steps or dice)
         if not self._expect_companion:
             return
+        self.hide_details()
         if self.practice_room:
             self.practice_room.presentation_ready.clear()
         self._end_card()
@@ -2336,7 +2410,7 @@ class GameWindow:
         cv.itemconfigure("overview", state="hidden" if self.animating() else "normal")
         u, m = self.table.square.width / 800, mid()
         if tumble:
-            large = self.camera and self.board_width >= 800
+            large = self.camera and self.canvas_size >= 520
             for pose, value in zip(tumble, self._final_dice):
                 img = self.atlas.rolling(value, pose.frame, large)
                 d = img.width()
@@ -2437,8 +2511,7 @@ class GameWindow:
         self.canvas.delete("cardpop")
 
     def fly_money(self, frm, to, amount):
-        """A small stack of play-money notes flies between the payer's and payee's player cards
-        (the bank sits at the left edge of the panel, next to the board)."""
+        """Fly banknotes between balances, with the bank just off the left edge."""
         boxes = getattr(self, "card_boxes", {})
         if not boxes or (frm not in boxes and to not in boxes):
             return
@@ -2452,7 +2525,7 @@ class GameWindow:
             return -40.0, hgt / 2                      # the bank: just off the left edge
         (ax, ay), (bx, by) = centre(frm), centre(to)
         value = next((v for v in (500, 100, 50, 20, 10, 5, 1) if v <= amount), 1)
-        nw = 58
+        nw = min(52, round(hgt * .74))
         nh = nw / art.NOTE_RATIO
         tag = f"fly{self._fly_n}"
         self._fly_n += 1
@@ -2468,7 +2541,7 @@ class GameWindow:
         if k < frames:
             t0, t1 = k / frames, (k + 1) / frames
             e0, e1 = t0 * t0 * (3 - 2 * t0), t1 * t1 * (3 - 2 * t1)
-            hop = -18 * (math.sin(math.pi * t1) - math.sin(math.pi * t0))
+            hop = -7 * (math.sin(math.pi * t1) - math.sin(math.pi * t0))
             cv.move(tag, dx * (e1 - e0), dy * (e1 - e0) + hop)
             self._jobs[tag] = self.root.after(FRAME_MS + 6, self._fly_step, tag, dx, dy, k + 1, frames)
         else:
@@ -2778,45 +2851,118 @@ class GameWindow:
             self.refresh_stats()
 
     def draw_cards(self):
-        """Player cards on one canvas: coin token, name, big cash, swatches; gold glow for the turn.
-
-        Each card is its own tag (c<pid>) and is redrawn only when ITS data changed."""
+        """Keep balances visible during both the square board and the moving camera."""
         s = self.state or {}
-        players = s.get("players", [])
         if not self.board:
             return
-        owned: dict[int, list] = {}
-        for k, v in s.get("tiles", {}).items():
-            owned.setdefault(v.get("owner"), []).append((int(k), bool(v.get("mortgaged"))))
-        cur = s.get("current") if s.get("state") == "playing" else None
+        players = s.get("players", [])
+        current = s.get("current") if s.get("state") == "playing" else None
         cv = self.cards
-        width = max(200, self.side_w - 16)
-        cols = 2 if len(players) > 1 else 1
-        cw, ch, gap = (width - (cols - 1) * 8) / cols, (96 if self.canvas_size >= 840 else 78), 6
-        rows = (len(players) + cols - 1) // cols
-        layout = (len(players), width, self.my_id)
+        layout = (tuple(p["id"] for p in players), current, self.my_id)
         if self._keys.get("cards_layout") != layout:
             self._keys["cards_layout"] = layout
+            self._card_keys.clear()
+            self.card_boxes.clear()
             cv.delete("card")
-            self._card_keys = {}
-            cv.config(height=max(1, rows * (ch + gap)), width=width)
-        self.card_boxes = {}
-        for n, p in enumerate(players):
-            r, c = divmod(n, cols)
-            x0, y0 = c * (cw + 8) + 4, r * (ch + gap) + 4
-            x1, y1 = x0 + cw - 8, y0 + ch - 6
-            self.card_boxes[p["id"]] = (x0, y0, x1, y1)
-            tiles = sorted(owned.get(p["id"], []))
-            key = (n, p["name"], p["cash"], p.get("net_worth"), p.get("in_jail"), p.get("jail_cards"),
-                   p.get("connected", True), p.get("bankrupt"), p["id"] == cur, s.get("host_id") == p["id"],
-                   tuple(tiles))
-            if self._card_keys.get(p["id"]) == key:
-                continue
-            self._card_keys[p["id"]] = key
-            cv.delete(f"c{p['id']}")
-            self._draw_card(cv, p, x0, y0, x1, y1, p["id"] == cur, s.get("host_id"), tiles,
-                            ("card", f"c{p['id']}"))
+            # The active seat expands in place, preserving the order around the table.
+            extra = 0.45 if len(players) <= 4 else 0.28
+            gap = 5
+            unit = (self.table_width - gap * (len(players) + 1)) / (
+                len(players) + extra * (current in layout[0]) or 1
+            )
+            x = gap
+            for p in players:
+                end = x + unit * (1 + extra if p["id"] == current else 1)
+                self.card_boxes[p["id"]] = (round(x), 5, round(end), self.strip_height - 3)
+                x = end + gap
+
+        for p in players:
+            pid = p["id"]
+            key = (p["token"], p["name"], p["cash"], p.get("connected", True), p.get("bankrupt"))
+            if self._card_keys.get(pid) != key:
+                self._card_keys[pid] = key
+                cv.delete(f"seat{pid}")
+                self._balance(p, pid == current, self.card_boxes[pid])
         cv.tag_raise("fly")
+        if self.details.winfo_ismapped() and self.nb.select() == str(self.tabs["players"]):
+            self._player_details()
+
+    def _balance(self, player, active, box):
+        cv = self.cards
+        x, y, right, bottom = box
+        w, h = right - x, bottom - y
+        tags = ("card", f"seat{player['id']}")
+        color = self.board["tokens"][player["token"]]["color"]
+        off = player.get("bankrupt") or not player.get("connected", True)
+        if off:
+            color = mix(color, SLATE, 0.68)
+        fill = mix("#081c27", color, 0.52 if active else 0.34)
+        edge = GOLD if active else mix(fill, color, 0.7)
+        art.rounded_rect(cv, x, y, right, bottom, 9, fill=fill, outline=edge, width=2, tags=tags)
+        icon = min(h * 0.86, w * 0.31)
+        room = round(w - icon - 14)
+        name = player["name"] + (" · আপনি" if player["id"] == self.my_id else "")
+        if player.get("bankrupt"):
+            name = "দেউলিয়া"
+        elif not player.get("connected", True):
+            name = "অফলাইন"
+        family = ui(10)[0]
+        small = (family, -max(10, round(h * 0.29)), "bold")
+        if cv.tk.call("font", "measure", small, name) > room:
+            name = "আপনি" if player["id"] == self.my_id else player["name"]
+            if cv.tk.call("font", "measure", small, name) > room:
+                name = "#" + bn_digits(player["id"])
+        cash = taka(player["cash"])
+        size = round(h * (0.48 if active else 0.41))
+        while size > 8 and cv.tk.call("font", "measure", (family, -size, "bold"), cash) > room:
+            size -= 1
+        amount_font = (family, -size, "bold")
+        text_width = max(cv.tk.call("font", "measure", f, t) for f, t in ((small, name), (amount_font, cash)))
+        left = round(x + icon + 9 + max(0, room - text_width) / 2)
+        self._coin(cv, player, left - icon / 2 - 4, (y + bottom) / 2, icon / 2, tags, dim=off)
+        cv.create_text(
+            left,
+            y + h * 0.29,
+            text=name,
+            anchor="w",
+            font=small,
+            fill=GOLD_HI if active else "#d6ebed",
+            tags=tags,
+        )
+        cv.create_text(
+            left,
+            y + h * 0.69,
+            text=cash,
+            font=amount_font,
+            anchor="w",
+            fill="#ffb6ab" if player["cash"] < 0 else "#ffffff",
+            tags=tags,
+        )
+
+    def _player_details(self):
+        s = self.state or {}
+        players = s.get("players", [])
+        cv = self.player_details
+        cv.delete("all")
+        cv.config(height=max(1, len(players) * 88))
+        for row, p in enumerate(players):
+            owned = sorted(
+                (int(i), bool(v.get("mortgaged")))
+                for i, v in s.get("tiles", {}).items()
+                if v.get("owner") == p["id"]
+            )
+            self._draw_card(
+                cv,
+                p,
+                4,
+                row * 88 + 2,
+                self.panel_width - 66,
+                row * 88 + 84,
+                p["id"] == s.get("current"),
+                s.get("host_id"),
+                owned,
+                ("details",),
+            )
 
     def _draw_card(self, cv, p, x0, y0, x1, y1, current, host, tiles, tags):
         off = not p.get("connected", True) or p.get("bankrupt")
@@ -3076,7 +3222,7 @@ class GameWindow:
             tk.Label(row, text=cash, font=ui(12, True), bg=PANEL, fg=GOLD_HI).grid(row=0,column=1,sticky="e")
             row.columnconfigure(0, weight=1)
             detail = "    ·    ".join(f"{label} {v}" for (_, label, _), v in zip(STAT_COLS, cells))
-            tk.Label(row, text=detail, font=ui(10), bg=PANEL, fg=MUTED, wraplength=self.side_w-85,
+            tk.Label(row, text=detail, font=ui(10), bg=PANEL, fg=MUTED, wraplength=self.panel_width-85,
                      justify="left").grid(row=1, column=0, columnspan=2, sticky="w")
         top3, land = top_landings(s)
         if top3:
@@ -3270,8 +3416,6 @@ class Application:
         self.root.protocol("WM_DELETE_WINDOW", self.exit)
         for w in self.root.winfo_children():
             w.destroy()
-        self.root.grid_rowconfigure(0, weight=0)
-        self.root.grid_columnconfigure(1, weight=0)
         self.busy = False
 
     def home(self):

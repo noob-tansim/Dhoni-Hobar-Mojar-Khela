@@ -542,6 +542,36 @@ def selftest(args) -> int:
             fails.append("the local decision panel did not return after the landing")
         if win.canvas.coords(win.turn_window) != [cg.mid(), cg.mid()]:
             fails.append("decision panel was not centered")
+        if root.winfo_width() != root.winfo_height() or any(root.resizable()):
+            fails.append("the match window must be a fixed square")
+        if win.cards.winfo_y() >= win.canvas.winfo_y() or win.details.winfo_ismapped():
+            fails.append("expected a balance strip above the board and the details panel closed")
+        win.cards.event_generate("<Button-1>", x=10, y=10)
+        pump(root, .08)
+        if not win.details.winfo_ismapped() or win.nb.select() != str(win.tabs["players"]):
+            fails.append("clicking the strip should reveal player details")
+        win.escape(argparse.Namespace(widget=root))
+        win.add_chat("test", "hello")
+        if not win.unread:
+            fails.append("hidden chat lost its unread badge")
+        win.shortcuts["chat"].invoke()
+        pump(root, .08)
+        if win.unread or not win.chat_entry.winfo_ismapped():
+            fails.append("chat shortcut did not open the conversation")
+        win.hide_details()
+        players = midgame_players() + [player(5, 720, 29), player(6, 135300, 38)]
+        feed(win, make_state(data, players, OWNERS, phase="roll", current=6))
+        pump(root, .15)
+        for p in players:
+            x0, y0, x1, y1 = win.card_boxes[p["id"]]
+            seat = f"seat{p['id']}"
+            labels = [win.cards.itemcget(item, "text") for item in win.cards.find_withtag(seat)
+                      if win.cards.type(item) == "text"]
+            if cg.taka(p["cash"]) not in labels or x1 > root.winfo_width():
+                fails.append(f"missing or clipped balance for {p['id']}")
+        widths = [r-l for l, _, r, _ in win.card_boxes.values()]
+        if widths[-1] <= max(widths[:-1]):
+            fails.append("active seat did not expand")
         # 1. a walk of 9 squares: the token is held at 'frm' during the tumble, then walks square by square
         feed(win, my_turn_batch(), make_state(data, midgame_players(), OWNERS, phase="act", current=1,
                                               last_dice=[4, 5]))
