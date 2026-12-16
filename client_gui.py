@@ -2223,7 +2223,8 @@ class GameWindow:
 
     def _pan_to(self, point, callback):
         """Pan across the tilted board, preserving the current zoom and all token positions."""
-        self.canvas.delete("landing")
+        # Keep the timer and turn text readable as bright tiles pass behind them.
+        self.canvas.itemconfigure("landing-caption", state="hidden")
         x, y = (self.table.m - offset for offset in self.table.offset)
         tx, ty = point
         start = time.monotonic()
@@ -2305,7 +2306,11 @@ class GameWindow:
         if pid is None:
             if self.table.close:
                 point = self.table.view.project(*self.table.anchors[path["deck"]])
-                self._pan_to(point, lambda: self.show_card(path))
+
+                def lift():
+                    self._anim_job = self.root.after(motion.FOCUS_HOLD_MS, self.show_card, path)
+
+                self._pan_to(point, lift)
             else:
                 self.show_card(path)
             return

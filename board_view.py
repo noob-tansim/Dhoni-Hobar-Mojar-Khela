@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 WIDTHS = (600, 700, 800, 900, 1000, 1100, 1200, 1300, 1400)
 CLOSE = 2200
+ZOOM_WIDTHS = tuple(range(WIDTHS[0], CLOSE + 1, 100))
 ASPECT = 0.68
 CORNER = 0.131
 STEP = (1 - CORNER * 2) / 9
@@ -156,7 +157,7 @@ def print_frames():
     """All display and animation sizes used by the desktop client."""
     for w in range(400, 1001, 25):
         yield w, 0
-    for w in (*WIDTHS, CLOSE):
+    for w in ZOOM_WIDTHS:
         yield 0, w
     for w in PRINT_WIDTHS:
         for end in (w, CLOSE):

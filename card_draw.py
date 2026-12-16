@@ -25,6 +25,19 @@ def _back(cv, deck, x, y, w, h, tags):
     art.draw_motif(cv, motif, x, y, h * 0.77, gold, tags, width=max(1.5, h * 0.035))
 
 
+def _projectable_oval(cv, item):
+    """Use the whole perimeter because a Tk oval's bounding box cannot rotate."""
+    x0, y0, x1, y1 = cv.coords(item)
+    x, y = (x0 + x1) / 2, (y0 + y1) / 2
+    angles = (math.tau * i / 48 for i in range(48))
+    points = [(x + (x1 - x) * math.cos(a), y + (y1 - y) * math.sin(a)) for a in angles]
+    style = {key: cv.itemcget(item, key) for key in ("fill", "outline", "width")}
+    ring = cv.create_polygon(points, tags=cv.gettags(item), **style)
+    cv.tag_lower(ring, item)
+    cv.delete(item)
+    return ring
+
+
 def _ease(t):
     t = max(0, min(t, 1))
     return t * t * (3 - 2 * t)
@@ -58,18 +71,26 @@ class Draw:
         # Preserve the shaped Bangla strings and their original type sizes. Animate
         # the anchors in card space, with the line widths shrinking with the paper.
         self.ink = {}
-        for item in cv.find_withtag("cardfront"):
-            if cv.type(item) == "text":
-                font = cv.itemcget(item, "font")
-                def option(key):
-                    return cv.tk.call("font", "configure", font, key)
-                self.ink[item] = (cv.coords(item), option("-family"), abs(int(option("-size"))),
-                                  option("-weight"), float(cv.itemcget(item, "width")))
         self.shapes = {}
         for side in ("cardback", "cardfront"):
-            self.shapes[side] = [
-                (item, cv.coords(item)) for item in cv.find_withtag(side) if cv.type(item) != "text"
-            ]
+            self.shapes[side] = []
+            for item in cv.find_withtag(side):
+                if cv.type(item) == "text":
+                    font = cv.itemcget(item, "font")
+                    family, size, weight = (
+                        cv.tk.call("font", "configure", font, "-" + k) for k in ("family", "size", "weight")
+                    )
+                    self.ink[item] = (
+                        cv.coords(item),
+                        family,
+                        abs(int(size)),
+                        weight,
+                        float(cv.itemcget(item, "width")),
+                    )
+                else:
+                    if cv.type(item) == "oval":
+                        item = _projectable_oval(cv, item)
+                    self.shapes[side].append((item, cv.coords(item)))
         self.shapes["shadow"] = [(self.shadow, cv.coords(self.shadow))]
         cv.itemconfigure("cardfront", state="hidden")
 
@@ -101,13 +122,22 @@ class Draw:
                 cv.coords(item, *points)
                 if layer == "cardfront":
                     cv.itemconfigure(item, state="normal")
-        if side == "cardfront" and abs(cosine) > .035:
+        if side == "cardfront" and abs(cosine) > 0.035:
             for item, ((x, y), family, px, weight, wrap) in self.ink.items():
                 k = 1 / (1 + x * depth)
-                scale = abs(cosine) * k
-                cv.coords(item, cx + x * scale, cy + y * k)
-                cv.itemconfigure(item, font=(family, -max(1, round(px * scale)), weight),
-                                 width=round(wrap * scale), state="normal")
+                # Wrap within the nearer edge of the foreshortened paper. Otherwise
+                # centered text can extend beyond the narrow side halfway through a flip.
+                scale = abs(cosine) / (1 + abs(depth) * self.w / 2) if wrap else abs(cosine) * k
+                cv.coords(item, cx + x * abs(cosine) * k, cy + y * k)
+                # A line at height y follows the same sloping baseline as the rules.
+                angle = math.degrees(math.atan2(y * depth, abs(cosine)))
+                cv.itemconfigure(
+                    item,
+                    font=(family, -max(1, round(px * scale)), weight),
+                    angle=angle,
+                    width=round(wrap * scale),
+                    state="normal",
+                )
         if elapsed >= DRAW_MS:
             cv.delete(self.shadow)
             cv.addtag_withtag("revealed", "cardfront")

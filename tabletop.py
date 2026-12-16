@@ -13,7 +13,7 @@ from board_view import (
     SquareView,
     View,
     TILT_STEPS,
-    WIDTHS,
+    ZOOM_WIDTHS,
     tilt_sequence,
     print_layout,
 )
@@ -92,9 +92,8 @@ class Table:
         self.tilts = {w: tilt_sequence(self.square.width, w) for w in (width, CLOSE)}
         frames = {f"{a}-{b}": (a, b) for seq in self.tilts.values() for a, b in seq}
         # The push toward the player keeps the board at its settled angle.
-        zoom_widths = (*[w for w in WIDTHS if w >= width], CLOSE)
         self.zoom = [
-            (0, min(zoom_widths, key=lambda w: abs(w - (width + (CLOSE-width)*step/TILT_STEPS))))
+            (0, min(ZOOM_WIDTHS, key=lambda w: abs(w - (width + (CLOSE - width) * step / TILT_STEPS))))
             for step in range(TILT_STEPS + 1)
         ]
         frames.update({f"{a}-{b}": (a, b) for a, b in self.zoom})
@@ -364,6 +363,7 @@ class Table:
     def follow(self, x, y, tile):
         self.pan_to(x, y)
         if self.cv.find_withtag("landing"):
+            self.cv.itemconfigure("landing-caption", state="normal")
             self.cv.itemconfigure("landing-name", text=self.caption(tile))
             return
         self.cv.create_rectangle(
@@ -387,7 +387,7 @@ class Table:
             fill="#092833",
             outline="#d99642",
             width=2,
-            tags="landing",
+            tags=("landing", "landing-caption"),
         )
         self.cv.create_text(
             self.m,
@@ -395,7 +395,7 @@ class Table:
             text=name,
             font=self.font(15, True),
             fill="#ffe2a4",
-            tags=("landing", "landing-name"),
+            tags=("landing", "landing-caption", "landing-name"),
         )
 
     @staticmethod

@@ -596,7 +596,10 @@ def selftest(args) -> int:
             fails.append("the settled dice were not held for reading")
         if win.anim_pos.get(1) != 4:
             fails.append("the token started moving before the dice could be read")
-        pump(root, cg.motion.READ_MS / 1000 + .45)
+        pump(root, cg.motion.READ_MS / 1000 + .1)
+        if not win._turning or win.anim_pos.get(1) != 4:
+            fails.append("the camera should approach the stationary token after the roll")
+        pump(root, (cg.motion.FOCUS_MS + cg.motion.FOCUS_HOLD_MS) / 1000)
         if not win.table.close:
             fails.append("the follow camera never took over")
         mid = win.anim_pos.get(1)
@@ -635,18 +638,29 @@ def selftest(args) -> int:
             wait_for_card(root, win)
             texts = [win.canvas.itemcget(item, "text") for item in win.canvas.find_withtag("revealed")
                      if win.canvas.type(item) == "text"]
-            if body not in texts or win.table.mode != "square" or win.anim_pos.get(1) != position:
+            deck = "chance" if position == 36 else "community"
+            cx, cy, _, _ = win.table.deck_slot(deck)
+            if not win.table.close or max(abs(cx-cg.mid()), abs(cy-cg.mid())) > 1:
+                fails.append(f"camera missed the {deck} stack")
+            if body not in texts or win.anim_pos.get(1) != position:
                 fails.append(f"wrong card or position at {position}: {texts}")
             if win.primary.winfo_ismapped() or bool(win._held_balances) != (position == 36):
                 fails.append(f"controls or balances changed too early at {position}")
             win.canvas.event_generate("<Button-1>", x=win.table_width//2, y=win.canvas_size//2)
             pump(root, .07)
-        if win.animating() or win.canvas.find_withtag("cardpop") or not win.primary.winfo_ismapped():
+        wait_for_landing(root, win)
+        if win.table.mode != "square" or win.canvas.find_withtag("cardpop") or not win.primary.winfo_ismapped():
             fails.append("card dismissal did not restore play")
+        win.camera = False
         win._start_animation([ev("card", "ভাগ্য পরীক্ষা: ঈদ বোনাস!", deck="community")], None)
         pump(root, .15)
         if not win.canvas.find_withtag("cardback") or win.canvas.find_withtag("revealed"):
             fails.append("expected a face-down card during lift")
+        pump(root, (cg.card_draw.LIFT_MS + cg.card_draw.FLIP_MS * .65) / 1000 - .15)
+        visible = [win.canvas.itemcget(i, "text") for i in win.canvas.find_withtag("cardfront")
+                   if win.canvas.type(i) == "text" and win.canvas.itemcget(i, "state") == "normal"]
+        if "ঈদ বোনাস!" not in visible or win.canvas.find_withtag("revealed") or win.table.mode != "square":
+            fails.append("the instruction should turn with the face before it settles")
         win.escape(argparse.Namespace(widget=root))
         if win.canvas.find_withtag("cardpop") or win._anim_job or win._held_balances:
             fails.append("Escape left an unfinished card draw")

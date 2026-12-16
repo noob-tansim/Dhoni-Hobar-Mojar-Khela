@@ -20,9 +20,11 @@ Run `python client_gui.py` or double-click `demo_local.bat`. The launcher uses t
 | --- | --- | --- |
 | [![Tabletop view](docs/screens/tabletop.png)](docs/screens/tabletop.png) | [![Tilted board](docs/screens/tilted.png)](docs/screens/tilted.png) | [![Camera close-up](docs/screens/follow.png)](docs/screens/follow.png) |
 
-Choose **পাশা ফেলুন** in the center of the square board. The decks, skyline and tile lettering turn with the board. The camera tilts for the throw, follows the piece and returns to the square view for purchases, deeds and the next turn. Turn off automatic close-ups in Settings to stay on the square board. Hover over a tile to preview its deed or click it for details.
+Choose **পাশা ফেলুন** in the center of the square board. The decks, skyline and tile lettering turn with the board. After the dice settle, the camera moves to the active piece, pauses, and follows each hop. The square view returns for purchases, deeds and the next turn. Turn off automatic close-ups in Settings to stay on the square board. Hover over a tile to preview its deed or click it for details.
 
-The [two decks](docs/screens/card.png) sit below the riverfront. **ভাগ্য পরীক্ষা** (Community Chest) is on the left and **সুযোগ গ্রহণ** (Chance) is on the right. When you land on a card space, the top card lifts from its stack and flips over. Click the face to continue or wait three seconds. If the card moves your piece, the move follows the reveal.
+The [two decks](docs/screens/card.png) sit below the riverfront. **ভাগ্য পরীক্ষা** (Community Chest) is on the left and **সুযোগ গ্রহণ** (Chance) is on the right. When you land on a card space, the camera moves to that deck. The card lifts and its Bangla instructions turn into view with the card. Click the face to continue or wait three seconds. If the card moves your piece, the camera returns to it before the next hop.
+
+The server picks randomly from the eligible cards on every draw. A card can repeat. A held jail card stays out of its deck until returned.
 
 See the [development roadmap](ROADMAP.md) for the next milestones.
 

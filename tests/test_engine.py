@@ -4,6 +4,7 @@ import os
 import random
 import sys
 import unittest
+from unittest.mock import Mock, call
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
@@ -103,7 +104,7 @@ class RulesTest(EngineTestCase):
     def test_data_version_2_rules(self):
         d = load_game_data()
         self.assertEqual(d["meta"]["data_version"], 2)
-        expected = {"auction_enabled": True, "auction_seconds": 15, "auction_extend_seconds": 6,
+        expected = {"auction_enabled": True, "auction_seconds": 15, "auction_extend_seconds": 10,
                     "auction_min_increment": 10, "trade_enabled": True,
                     "house_supply": 32, "hotel_supply": 12}
         self.assertEqual({k: d["rules"][k] for k in expected}, expected)
@@ -217,6 +218,34 @@ class RulesTest(EngineTestCase):
         g.declare_bankruptcy(1)
         self.assertEqual(g.state, "over")
         self.assertEqual(g.winner, 2)
+
+    def test_random_draw_uses_a_fresh_index_each_time(self):
+        for deck, ids in (("chance", ("S07", "S12", "S16")), ("community", ("V02", "V03", "V07"))):
+            with self.subTest(deck=deck):
+                g = make_game([])
+                g.decks[deck] = [card(g, deck, cid) for cid in ids]
+                g.rng.randrange = Mock(side_effect=[2, 1])
+                for expected in (ids[2], ids[1]):
+                    g._draw_card(g.players[1], deck, 7)
+                    self.assertEqual(first(g._flush(), "card")["card"], expected)
+                    self.assertCountEqual([c["id"] for c in g.decks[deck]], ids)
+                self.assertEqual(g.rng.randrange.call_args_list, [call(3), call(3)])
+
+    def test_random_draw_excludes_held_card_after_reload(self):
+        g = make_game([])
+        deck = g.decks["chance"]
+        index = next(i for i, c in enumerate(deck) if c["id"] == "S08")
+        g.rng.randrange = Mock(return_value=index)
+        g._draw_card(g.players[1], "chance", 7)
+        saved = json.loads(json.dumps(g.to_dict()))
+        restored = Game.from_dict(g.data, saved)
+        available = [c["id"] for c in restored.decks["chance"]]
+        self.assertNotIn("S08", available)
+        self.assertEqual(restored.players[1].jail_cards[0]["id"], "S08")
+        restored.rng.randrange = Mock(return_value=available.index("S07"))
+        restored._draw_card(restored.players[1], "chance", 7)
+        restored.rng.randrange.assert_called_once_with(15)
+        self.assertEqual(first(restored._flush(), "card")["card"], "S07")
 
     def test_nearest_rail_card_pays_double(self):
         g = make_game([(3, 4)])
