@@ -53,13 +53,8 @@ from common import (
     setup_console_utf8,
 )
 from net_client import NetworkClient, discover_servers
-from soundtrack import Music
+from soundtrack import Music, RATE
 from tabletop import Atlas, Table, token_size
-
-try:                                # Windows only; on other systems the game is simply silent
-    import winsound
-except ImportError:                 # pragma: no cover - depends on the OS
-    winsound = None
 
 
 # ----------------------------------------------------------------------------- palette (PLAN 5.Y)
@@ -325,7 +320,7 @@ def set_button(b, enabled: bool, accent=None, text=None):
 
 
 class Sound:
-    """Play short, softly decaying notes on a dedicated thread."""
+    """Send short, softly decaying notes to the shared music stream."""
     # Each note is (onset ms, frequency Hz, tail ms, gain). Chime tails overlap.
     TUNES = {
         "dice": [(0, 420, 36, .68), (32, 550, 32, .48), (74, 370, 48, .58), (127, 475, 35, .32)],
@@ -343,54 +338,34 @@ class Sound:
         "gameover": [(0, 392, 218, .7), (102, 523, 225, .67), (205, 784, 268, .55)],
     }
 
-    def __init__(self):
-        self.q: queue.Queue = queue.Queue(maxsize=1)
-        self.available = winsound is not None
-        self.started = False
-        self.stopped = threading.Event()
+    def __init__(self, audio):
+        self.audio = audio
+        self.cache = {}
         self.enabled = True
         self.last_cue = None
         self.last_time = 0.0
 
     def play(self, name: str):
-        if not self.enabled or not self.available or self.stopped.is_set() or name not in self.TUNES:
+        if not self.enabled or not self.audio.driver or name not in self.TUNES:
             return
         now = time.monotonic()
         if name == self.last_cue and now - self.last_time < .22:
             return
         self.last_cue, self.last_time = name, now
-        if not self.started:
-            self.started = True
-            threading.Thread(target=self._worker, name="sound", daemon=True).start()
-        # Only one pending cue. Drop stale feedback if play moves on quickly.
-        self._clear_pending()
-        self.q.put_nowait(name)
-
-    def _clear_pending(self):
-        try:
-            self.q.get_nowait()
-        except queue.Empty:
-            pass
+        if name not in self.cache:
+            self.cache[name] = self._clip(self.TUNES[name])
+        self.audio.play_effect(self.cache[name])
 
     def set_enabled(self, enabled):
         self.enabled = enabled
         if not enabled:
-            self._clear_pending()
+            self.audio.clear_effects()
             self.last_cue = None
-
-    def stop(self):
-        if not self.stopped.is_set():
-            self.stopped.set()
-            self._clear_pending()
-            self.q.put_nowait(None)
 
     @staticmethod
     def _clip(notes):
-        import io
-        import wave
         from array import array
-        output = io.BytesIO()
-        rate = 22050
+        rate = RATE
         length = max(start + duration for start, _, duration, _ in notes)
         samples = array("h", [0]) * (rate * length // 1000)
         for start, hz, duration, gain in notes:
@@ -405,25 +380,7 @@ class Sound:
                 env = fade * math.exp(-4.2 * t)
                 tone = math.sin(step*i) + (.46 if tap else .15) * math.sin(step*i*2.68) * env
                 samples[offset + i] += round(5000 * gain * env * tone)
-        with wave.open(output, "wb") as f:
-            f.setparams((1, 2, rate, 0, "NONE", ""))
-            f.writeframes(samples.tobytes())
-        return output.getvalue()
-
-    def _worker(self):
-        cache = {}
-        while not self.stopped.is_set():
-            name = self.q.get()
-            if name is None:
-                return
-            try:
-                if name not in cache:
-                    cache[name] = self._clip(self.TUNES[name])
-                if self.enabled and not self.stopped.is_set():
-                    winsound.PlaySound(cache[name], winsound.SND_MEMORY | winsound.SND_NODEFAULT)
-            except RuntimeError:
-                self.available = False
-                return
+        return samples
 
 
 class ScrollFrame(tk.Frame):
@@ -1060,7 +1017,7 @@ class GameWindow:
 
         self.ff = setup_theme(root)
         self.pieces = app.pieces if app else Pieces(root)
-        self.sound = Sound()
+        self.sound = Sound(app.music if app else Music(self.log))
         self.sound_on = tk.BooleanVar(master=root, value=not mute)
         self.sound.set_enabled(not mute)
         self.net = net
@@ -1097,7 +1054,9 @@ class GameWindow:
                 except tk.TclError:
                     pass
         self._jobs.clear()
-        self.sound.stop()
+        self.sound.set_enabled(False)
+        if self.app is None:
+            self.sound.audio.stop()
         self.root.unbind_all("<MouseWheel>")
         self.root.unbind("<Escape>")
 

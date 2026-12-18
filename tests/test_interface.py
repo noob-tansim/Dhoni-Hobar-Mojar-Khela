@@ -1,7 +1,5 @@
 """Client-side decision and layout checks. No active network connection required."""
-import io
 import unittest
-import wave
 from array import array
 from unittest.mock import Mock
 
@@ -92,30 +90,32 @@ class InterfaceTest(unittest.TestCase):
         self.assertNotIn("লেনদেন", text)
         self.assertIn("দেউলিয়া", str(gui.guide_pages({}, 0)))
 
-    def test_audio_clips_are_valid_wave_files(self):
+    def test_audio_clips_match_mixer_format(self):
         for notes in gui.Sound.TUNES.values():
-            with wave.open(io.BytesIO(gui.Sound._clip(notes)), "rb") as f:
-                self.assertEqual((f.getnchannels(), f.getsampwidth()), (1, 2))
-                self.assertLess(f.getnframes() / f.getframerate(), .5)
-                pcm = array("h", f.readframes(f.getnframes()))
-                self.assertEqual((pcm[0], pcm[-1]), (0, 0))
-                self.assertTrue(0 < max(map(abs, pcm)) < 5000)
+            pcm = gui.Sound._clip(notes)
+            self.assertEqual((pcm.typecode, pcm.itemsize), ("h", 2))
+            self.assertLess(len(pcm) / gui.RATE, .5)
+            self.assertEqual((pcm[0], pcm[-1]), (0, 0))
+            self.assertTrue(0 < max(map(abs, pcm)) < 5000)
 
     def test_muting_clears_waiting_effects_and_rapid_events_do_not_stack(self):
-        sound = gui.Sound()
-        sound.available = sound.started = True  # Hold the queue without an audio device.
+        audio = gui.Music(Mock())
+        audio.driver = Mock()
+        audio.device = Mock()  # Hold the queue without a playback thread.
+        sound = gui.Sound(audio)
         sound.play("dice")
         sound.play("money")
-        self.assertEqual(sound.q.get_nowait(), "money")
+        self.assertEqual(audio.mixer.pending, sound._clip(sound.TUNES["money"]))
+        audio.mixer.render(10)
         sound.play("money")
-        self.assertTrue(sound.q.empty())
+        self.assertIsNone(audio.mixer.pending)
         sound.play("turn")
         sound.set_enabled(False)
         sound.play("won")
-        self.assertTrue(sound.q.empty())
+        self.assertEqual(audio.mixer.render(10), array("h", [0]) * 10)
         sound.set_enabled(True)
         sound.play("won")
-        self.assertEqual(sound.q.get_nowait(), "won")
+        self.assertEqual(audio.mixer.pending, sound._clip(sound.TUNES["won"]))
 
     def test_auction_has_one_cue_and_other_players_purchases_stay_quiet(self):
         for attr in ("sfx", "add_event", "_start_animation", "toast"):

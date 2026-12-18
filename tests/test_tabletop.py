@@ -4,6 +4,8 @@ import json
 import logging
 import struct
 import tempfile
+import threading
+from array import array
 import unittest
 import wave
 from pathlib import Path
@@ -14,7 +16,7 @@ import menu
 import motion
 from board_view import CLOSE, WIDTHS, SquareView, View, print_layout, print_frames, tilt_sequence
 from common import ROOT
-from soundtrack import Music
+from soundtrack import Mixer, Music, WHDR_INQUEUE
 from tabletop import ART, Table
 
 
@@ -124,23 +126,61 @@ class DesktopTest(unittest.TestCase):
         self.assertGreater(motion.step_ms(8, 9, True), motion.step_ms(8, 9, False))
         self.assertLess(motion.step_ms(39, 0, False), motion.step_ms(10, 30, False))
 
+    def test_effect_overlaps_music_across_blocks_and_loop_boundary(self):
+        mixer = Mixer()
+        mixer.set_music(array("h", [10, -20, 30, -40]))
+        self.assertEqual(list(mixer.render(2)), [10, -20])
+        mixer.pending = array("h", [1, 2, 3, 4, 5])
+        self.assertEqual(list(mixer.render(3)), [31, -38, 13])
+        self.assertEqual(list(mixer.render(4)), [-16, 35, -40, 10])
+        mixer.pending = array("h", [-32767, 32767])
+        self.assertEqual(list(mixer.render(2)), [-32768, 32767])
+
+    def test_independent_music_and_effect_mutes(self):
+        mixer = Mixer()
+        mixer.set_music(array("h", [5, 6]))
+        mixer.pending = array("h", [1, 2, 3, 4])
+        self.assertEqual(list(mixer.render(1)), [6])
+        mixer.set_music(None)
+        self.assertEqual(list(mixer.render(1)), [2])
+        mixer.set_music(array("h", [8, 9]))
+        self.assertEqual(list(mixer.render(1)), [11])
+        mixer.clear_effects()
+        self.assertEqual(list(mixer.render(2)), [9, 8])
+
     def test_music_buffers_and_switching(self):
         music = Music(logging.getLogger("test"))
         music.driver = driver = Mock()
         driver.waveOutOpen.return_value = 0
         driver.waveOutPrepareHeader.return_value = 0
-        driver.waveOutWrite.return_value = 0
+        self.addCleanup(music.stop)
+        queued = threading.Event()
+
+        def write(device, ref, size):
+            ref._obj.flags |= WHDR_INQUEUE
+            if driver.waveOutWrite.call_count == 3:
+                queued.set()
+            return 0
+
+        driver.waveOutWrite.side_effect = write
         for track, duration in (("river-lights", 40), ("tea-gardens", 48)):
             with wave.open(str(ROOT / "assets" / "music" / (track + ".wav")), "rb") as f:
                 self.assertEqual((f.getframerate(), f.getnchannels(), f.getsampwidth()), (22050, 1, 2))
-                self.assertAlmostEqual(f.getnframes() / 22050, duration, delta=0.01)
+                frames = f.getnframes()
+                self.assertAlmostEqual(frames / 22050, duration, delta=0.01)
                 self.assertGreater(max(f.readframes(4000)), 0)
             music.play(track)
             music.play(track)
             self.assertEqual(track, music.track)
-            self.assertTrue(music.header.size > 1000000)
+            self.assertEqual(len(music.mixer.music), frames)
+            self.assertTrue(queued.wait(1))
+            music.play_effect(array("h", [1, 2, 3]))
+        driver.waveOutOpen.assert_called_once()
+        driver.waveOutReset.assert_not_called()
         music.stop()
-        self.assertEqual(driver.waveOutWrite.call_count, 2)
+        self.assertEqual(driver.waveOutWrite.call_count, 3)
+        self.assertEqual(driver.waveOutUnprepareHeader.call_count, 3)
+        driver.waveOutClose.assert_called_once()
         self.assertIsNone(music.track)
 
     def test_device_unavailable(self):
