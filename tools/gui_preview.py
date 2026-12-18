@@ -569,19 +569,23 @@ def selftest(args) -> int:
             fails.append("chat shortcut did not open the conversation")
         win.hide_details()
         players = midgame_players() + [player(5, 720, 29), player(6, 135300, 38)]
+        players[0].update(pos=4, cash=660)
+        players[2].update(cash=435)
         feed(win, make_state(data, players, OWNERS, phase="roll", current=6))
         pump(root, .15)
+        def balance_shown(pid, cash):
+            return any(win.cards.itemcget(item, "text") == cg.taka(cash)
+                       for item in win.cards.find_withtag(f"seat{pid}") if win.cards.type(item) == "text")
+
         for p in players:
             x0, y0, x1, y1 = win.card_boxes[p["id"]]
-            seat = f"seat{p['id']}"
-            labels = [win.cards.itemcget(item, "text") for item in win.cards.find_withtag(seat)
-                      if win.cards.type(item) == "text"]
-            if cg.taka(p["cash"]) not in labels or x1 > root.winfo_width():
+            if not balance_shown(p["id"], p["cash"]) or x1 > root.winfo_width():
                 fails.append(f"missing or clipped balance for {p['id']}")
         widths = [r-l for l, _, r, _ in win.card_boxes.values()]
         if widths[-1] <= max(widths[:-1]):
             fails.append("active seat did not expand")
         # 1. a walk of 9 squares: the token is held at 'frm' during the tumble, then walks square by square
+        flights = win._fly_n
         feed(win, my_turn_batch(), make_state(data, midgame_players(), OWNERS, phase="act", current=1,
                                               last_dice=[4, 5]))
         pump(root, 0.25)
@@ -605,6 +609,8 @@ def selftest(args) -> int:
         mid = win.anim_pos.get(1)
         if mid is None or not 4 < mid < 13:
             fails.append(f"token should be walking between 4 and 13, is {mid}")
+        if win._fly_n != flights or not balance_shown(1, 660) or not balance_shown(3, 435):
+            fails.append("rent appeared before landing")
         # 2. a newer STATE (no EVENT before it) ends the animation immediately
         feed(win, make_state(data, midgame_players(), OWNERS, phase="act", current=1, last_dice=[4, 5]))
         pump(root, 0.08)
@@ -612,6 +618,8 @@ def selftest(args) -> int:
             fails.append("a newer STATE did not finish the animation")
         if win.table.mode != "square" or win.tok_xy != win._targets():
             fails.append("interruption left an offset or airborne piece")
+        if win._fly_n != flights + 1 or not balance_shown(1, 640) or not balance_shown(3, 455):
+            fails.append("skipping a walk must settle rent exactly once")
         # Camera-off play still uses the animated pose and restores its resting sprite.
         win.camera = False
         cues = []
@@ -644,7 +652,7 @@ def selftest(args) -> int:
                 fails.append(f"camera missed the {deck} stack")
             if body not in texts or win.anim_pos.get(1) != position:
                 fails.append(f"wrong card or position at {position}: {texts}")
-            if win.primary.winfo_ismapped() or bool(win._held_balances) != (position == 36):
+            if win.primary.winfo_ismapped() or not balance_shown(1, 640 if position == 36 else 740):
                 fails.append(f"controls or balances changed too early at {position}")
             win.canvas.event_generate("<Button-1>", x=win.table_width//2, y=win.canvas_size//2)
             pump(root, .07)
@@ -662,7 +670,7 @@ def selftest(args) -> int:
         if "ঈদ বোনাস!" not in visible or win.canvas.find_withtag("revealed") or win.table.mode != "square":
             fails.append("the instruction should turn with the face before it settles")
         win.escape(argparse.Namespace(widget=root))
-        if win.canvas.find_withtag("cardpop") or win._anim_job or win._held_balances:
+        if win.canvas.find_withtag("cardpop") or win._anim_job or win._before_move:
             fails.append("Escape left an unfinished card draw")
         # A roll with no movement (e.g. a jail attempt) must restore the controls too.
         win.camera = False

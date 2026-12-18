@@ -1009,7 +1009,8 @@ class GameWindow:
         self._anim_job = None
         self._expect_companion = False           # True until the STATE that follows an animated EVENT
         self._tumble_job, self._tumble_faces = None, None
-        self._held_balances: dict[int, int] = {}
+        self._before_move = None  # Financial panels keep the previous snapshot until landing.
+        self._landing_events = []
         self._turning = False
         self._fair_badge = None                  # True/False/None for the dice just rolled
         self._toast_q: list = []
@@ -1541,30 +1542,49 @@ class GameWindow:
 
     def on_events(self, events):
         moves, dice, fair, draw = [], None, None, None
+        landing = []
+        animated = any(e.get("kind") in ("dice", "move", "card") for e in events)
         for e in events:
             kind = e.get("kind")
             if kind == "dice_proof":
                 self._log_fair_dice(e)
                 fair = e.get("verified")
                 continue
-            text = self._event_text(e)
-            self.add_event(text, self._event_tag(e))
+            if animated and kind in ("pay", "collect", "debt", "bankrupt"):
+                landing.append(e)
+                if draw is not None and kind in ("pay", "collect"):
+                    draw["effects"].append(e)
+                continue
             if kind == "card" and e.get("deck") in art.DECK_STYLE:
                 draw = dict(e, effects=[])
                 moves.append(draw)
-            elif kind == "move":
-                if draw is not None:
-                    draw["moves_piece"] = True
+                landing.append(e)
+                continue
+            if draw is not None and kind == "jail":
+                landing.append(e)
+                continue
+            text = self._event_text(e)
+            self.add_event(text, self._event_tag(e))
+            if kind == "move":
+                # Rent after a card-directed move belongs to the destination.
+                draw = None
                 moves.append(e)
             elif kind == "dice" and isinstance(e.get("dice"), list) and dice is None:
                 dice = e["dice"]
-            elif draw is not None and kind in ("pay", "collect", "jail"):
-                draw["effects"].append(e)
             else:
                 self._present_event(e, text)
         if dice is not None:
             self._fair_badge = fair
-        self._start_animation(moves, dice)
+        self._start_animation(moves, dice, landing)
+
+    def _settle_landing(self, card_payment=None):
+        """Release each batch once, including when the animation is skipped."""
+        self._before_move = None
+        events, self._landing_events = self._landing_events, []
+        for e in events:
+            text = self._event_text(e)
+            self.add_event(text, self._event_tag(e))
+            self._present_event(e, text, on_card=e is card_payment)
 
     def _present_event(self, e, text, *, on_card=False):
         kind = e.get("kind")
@@ -2036,6 +2056,8 @@ class GameWindow:
             t = tiles[s["pending_buy"]]
             sub = f"'{t['bn']}' কিনবেন? দাম {taka(t.get('price', 0))}"
         elif phase == "debt":
+            if self._before_move:
+                return line, ""
             p = self.player(cur)
             sub = f"ঋণ {taka(-p['cash']) if p else ''} — বাড়ি বিক্রি বা জমি বন্ধক দিয়ে শোধ করুন"
         elif phase == "roll":
@@ -2208,16 +2230,16 @@ class GameWindow:
             self._turn_board(True)
 
     # ---------------------------------------------------------------- animation (after() only)
-    def _start_animation(self, moves, dice):
+    def _start_animation(self, moves, dice, landing=None):
         """Present the roll, hold the result and follow the authoritative route."""
         self._finish_animation()  # a new batch replaces any running animation
+        self._landing_events = landing or []
         if self.state and not self.tok_xy:
             self._place_tokens()
         steps = []
         for e in moves:
             if e.get("kind") == "card":
                 steps.append((None, e))
-                self._held_balances = {p["id"]: p["cash"] for p in (self.state or {}).get("players", [])}
                 continue
             pid, frm, to = e.get("pid"), e.get("frm"), e.get("to")
             if not all(isinstance(v, int) for v in (pid, frm, to)) or not (0 <= frm < 40 and 0 <= to < 40):
@@ -2231,7 +2253,9 @@ class GameWindow:
             steps.append((pid, path))
         self._expect_companion = bool(steps or dice)
         if not self._expect_companion:
+            self._settle_landing()
             return
+        self._before_move = self.state
         self.hide_details()
         if self.practice_room:
             self.practice_room.presentation_ready.clear()
@@ -2355,7 +2379,6 @@ class GameWindow:
             self.root.after_cancel(self._anim_job)
             self._anim_job = None
         self.canvas.delete("cardpop")
-        self._held_balances.clear()
         self.anim_queue, self.anim_pos = [], {}
         if self._turning:
             self.table.end_turn()
@@ -2366,6 +2389,7 @@ class GameWindow:
             self._draw_dice()
             self._draw_fair_badge()
             self.request_render()
+        self._settle_landing()
         if self.practice_room:
             self.practice_room.presentation_ready.set()
 
@@ -2482,7 +2506,7 @@ class GameWindow:
         card = {"bn": body}
         # Some instructions mention a conditional reward or one the player forfeits.
         effects = e.get("effects", ())
-        if not e.get("moves_piece") and len(effects) == 1 and effects[0]["kind"] in ("collect", "pay"):
+        if len(effects) == 1 and effects[0]["kind"] in ("collect", "pay"):
             card["amount"] = effects[0].get("amount")
         cv = self.canvas
         draw = card_draw.Draw(cv, deck, self.table.deck_slot(deck), mid(), self.table.square.width,
@@ -2493,11 +2517,9 @@ class GameWindow:
             if not draw.frame((time.monotonic() - start) * 1000):
                 self._anim_job = self.root.after(FRAME_MS, frame)
                 return
-            if not any(pid is None for pid, _ in self.anim_queue[1:]):
-                self._held_balances.clear()
-                self.draw_cards()
-            for effect in effects:
-                self._present_event(effect, self._event_text(effect), on_card="amount" in card)
+            if len(self.anim_queue) == 1:
+                self._settle_landing(effects[0] if "amount" in card else None)
+                self.request_render()
             self._anim_job = self.root.after(CARD_MS, self._dismiss_card)
 
         frame()
@@ -2861,7 +2883,7 @@ class GameWindow:
 
     def draw_cards(self):
         """Keep balances visible during both the square board and the moving camera."""
-        s = self.state or {}
+        s = self._before_move or self.state or {}
         if not self.board:
             return
         players = s.get("players", [])
@@ -2887,8 +2909,6 @@ class GameWindow:
 
         for p in players:
             pid = p["id"]
-            if pid in self._held_balances:
-                p = dict(p, cash=self._held_balances[pid])
             key = (p["token"], p["name"], p["cash"], p.get("connected", True), p.get("bankrupt"))
             if self._card_keys.get(pid) != key:
                 self._card_keys[pid] = key
@@ -2951,7 +2971,7 @@ class GameWindow:
         )
 
     def _player_details(self):
-        s = self.state or {}
+        s = self._before_move or self.state or {}
         players = s.get("players", [])
         cv = self.player_details
         cv.delete("all")
@@ -3143,8 +3163,8 @@ class GameWindow:
 
         Rows are widgets created ONCE per square and then only re-configured, so a STATE never
         destroys and rebuilds the list (that alone used to cost ~35 ms per render)."""
-        s = self.state or {}
-        me = self.me()
+        s = self._before_move or self.state or {}
+        me = next((p for p in s.get("players", []) if p["id"] == self.my_id), None)
         if not self.board:
             return
         tiles = s.get("tiles", {})
@@ -3212,7 +3232,7 @@ class GameWindow:
         return {"row": row, "status": status, "buttons": buttons}
 
     def refresh_stats(self):
-        s = self.state
+        s = self._before_move or self.state
         if not s or not self.board or not s.get("stats"):
             return
         key = (repr(s.get("stats")), tuple((p["id"], p.get("net_worth"), p["bankrupt"]) for p in s["players"]))

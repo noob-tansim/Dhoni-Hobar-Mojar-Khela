@@ -1,7 +1,7 @@
 """Client-side decision and layout checks. No active network connection required."""
 import unittest
 from array import array
-from unittest.mock import Mock
+from unittest.mock import Mock, call, patch
 
 import client_gui as gui
 from common import load_game_data
@@ -122,3 +122,56 @@ class InterfaceTest(unittest.TestCase):
             setattr(self.win, attr, Mock())
         self.win.on_events([{"kind": "buy", "pid": 2}, {"kind": "auction_start"}])
         self.win.sfx.assert_called_once_with("notify")
+
+    def movement_window(self):
+        """Run the event queue without starting Tk's animation clock."""
+        w = self.win
+        for attr in ("root", "canvas", "sfx", "fly_money", "toast", "add_event", "hide_details",
+                     "_camera_view", "_draw_dice", "_draw_fair_badge", "_place_tokens", "request_render"):
+            setattr(w, attr, Mock())
+        w.table = Mock(mode="square", close=False)
+        w.tok_xy = {1: (0, 0)}
+        w.anim_queue, w.anim_pos, w._keys, w._landing_events = [], {}, {}, []
+        w._turning = w.camera = False
+        w._anim_job = w._tumble_job = w._tumble_faces = None
+        w.practice_room = w.turn_window = None
+        return w
+
+    def test_salary_and_tax_wait_for_landing_and_settle_once(self):
+        w = self.movement_window()
+        w.on_events([{"kind": "move", "pid": 1, "frm": 39, "to": 4},
+                     {"kind": "collect", "to": 1, "amount": 200, "en": "Salary"},
+                     {"kind": "pay", "frm": 1, "amount": 150, "en": "Tax"}])
+        w.state = dict(self.state, players=[{"id": 1, "cash": 550}])
+        self.assertEqual(w._before_move["players"][0]["cash"], 500)
+        w.fly_money.assert_not_called()
+        w.toast.assert_not_called()
+        w.sfx.assert_not_called()
+        self.assertEqual(w.add_event.call_count, 1)
+        w._return_to_board()
+        w._finish_animation()
+        self.assertIsNone(w._before_move)
+        self.assertEqual(w.fly_money.call_args_list, [call(None, 1, 200), call(1, None, 150)])
+        w.sfx.assert_called_once_with("money")
+        self.assertEqual(w.add_event.call_count, 3)
+
+    @patch("client_gui.card_draw.Draw")
+    def test_movement_card_does_not_pay_rent_on_reveal(self, draw):
+        w = self.movement_window()
+        w.on_events([{"kind": "card", "deck": "chance", "pid": 1},
+                     {"kind": "move", "pid": 1, "frm": 7, "to": 15},
+                     {"kind": "pay", "frm": 1, "to": 2, "amount": 50, "en": "Rent"}])
+        w._anim_next_square()
+        draw.return_value.frame.assert_called_once()
+        w.fly_money.assert_not_called()
+        w.toast.assert_not_called()
+        self.assertIs(w._before_move, self.state)
+        w._finish_animation()
+        w.fly_money.assert_called_once_with(1, 2, 50)
+        w.toast.assert_called_once_with("Rent", "bad")
+
+    def test_standalone_payment_has_no_delay(self):
+        w = self.movement_window()
+        w.on_events([{"kind": "pay", "frm": 1, "amount": 50}])
+        w.fly_money.assert_called_once_with(1, None, 50)
+        self.assertFalse(w.animating())
