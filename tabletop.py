@@ -84,10 +84,7 @@ class Table:
         self.angled = View(width, center, center)
         self.view = self.square
         self.mode = "square"
-        self.deck_slots = {
-            key: (*self.square.project(*pos), self.square.width * DECK_WIDTH, self.square.width * DECK_HEIGHT)
-            for key, pos in DECKS.items()
-        }
+        self.center_print = None
         # Load only the projections needed for this display and its follow camera.
         self.tilts = {w: tilt_sequence(self.square.width, w) for w in (width, CLOSE)}
         frames = {f"{a}-{b}": (a, b) for seq in self.tilts.values() for a, b in seq}
@@ -169,6 +166,7 @@ class Table:
         """Interpolate the four corners of each tile between the two projections."""
         cv = self.cv
         cv.itemconfigure("world", state="hidden")
+        self.center_print = None
         self.turn_items = []
         start = self.view
         if focus is not None:
@@ -290,10 +288,18 @@ class Table:
             frame = (0, self.view.width)
         self.anchors = print_layout(board["tiles"])
         sprites = self._images(frame)
+        self.center_print = None
         for key, uv in self.anchors.items():
             item = cv.create_image(*self.view.project(*uv), image=sprites[key], tags=tags)
+            if key == "river" and mode == "square":
+                self.center_print = item
+                cv.itemconfigure(item, disabledimage=sprites["watermark"])
             if key.startswith("price"):
                 self.prices[int(key[5:])] = item
+
+    def dim_print(self, dim):
+        if self.center_print is not None:
+            self.cv.itemconfigure(self.center_print, state="disabled" if dim else "normal")
 
     def update(self, state, colors, show_focus=True):
         cv, v = self.cv, self.view
@@ -348,11 +354,11 @@ class Table:
         cv.tag_raise("tok")
 
     def deck_slot(self, deck):
-        if not self.close:
-            return self.deck_slots[deck]
+        # Match the printed sprite's scale, including the rounded overview size.
+        width = self.tilts[self.width][0][0] if self.mode == "square" else self.view.width
         x, y = self.view.project(*DECKS[deck])
         dx, dy = self.offset
-        return x + dx, y + dy, self.view.width * DECK_WIDTH, self.view.width * DECK_HEIGHT
+        return x + dx, y + dy, width * DECK_WIDTH, width * DECK_HEIGHT
 
     def pan_to(self, x, y):
         # World coordinates remain stable for tweens. Only the canvas group moves.

@@ -99,17 +99,26 @@ class SquareView(View):
 # All printed positions live on the same unit square as the 40 spaces.
 DECK_WIDTH = 0.17
 DECK_HEIGHT = DECK_WIDTH * 0.59
-DECKS = {"community": (0.276, 0.697), "chance": (0.724, 0.697)}
+DECKS = {"community": (0.268, 0.268), "chance": (0.738, 0.738)}
+DIAGONAL = 2 ** -0.5
 TILT_STEPS = 16
 PRINT_WIDTHS = (600, 700, 800, 900, 1000)
 
 
+def diagonal_axes(flat, angle):
+    """Project the Jail-to-Go-to-Jail baseline and its perpendicular onto the table."""
+    a = (flat + angle) * DIAGONAL
+    b = flat * DIAGONAL
+    return a, b, -b, (flat + angle * ASPECT) * DIAGONAL
+
+
 def print_layout(tiles):
     """Centers for the ink, including prices replaced by ownership dots."""
-    centers = {"river": (0.5, 0.32)}
+    centers = {"river": (0.5, 0.5)}
     for deck, (u, v) in DECKS.items():
         centers[deck] = u, v
-        centers[deck + "_label"] = u, v + 0.087
+        offset = 0.086 * DIAGONAL * (1 if deck == "community" else -1)
+        centers[deck + "_label"] = u + offset, v + offset
     for tile in tiles:
         i = tile["id"]
         x0, y0, x1, y1 = bounds(i)

@@ -127,7 +127,7 @@ class InterfaceTest(unittest.TestCase):
         """Run the event queue without starting Tk's animation clock."""
         w = self.win
         for attr in ("root", "canvas", "sfx", "fly_money", "toast", "add_event", "hide_details",
-                     "_camera_view", "_draw_dice", "_draw_fair_badge", "_place_tokens", "request_render"):
+                     "_camera_view", "_place_tokens", "request_render"):
             setattr(w, attr, Mock())
         w.table = Mock(mode="square", close=False)
         w.tok_xy = {1: (0, 0)}

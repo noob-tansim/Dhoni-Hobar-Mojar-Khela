@@ -3,7 +3,7 @@
 import math
 
 import gui_art as art
-from board_view import ASPECT
+from board_view import diagonal_axes
 
 LIFT_MS = 510
 FLIP_MS = 830
@@ -48,7 +48,7 @@ class Draw:
 
     def __init__(self, cv, deck, slot, center, width, card, fonts, tilted=False):
         self.cv, self.slot, self.m = cv, slot, center
-        self.tilted = tilted
+        self.axes = diagonal_axes(0, 1) if tilted else diagonal_axes(1, 0)
         if tilted:
             width = max(width, 730)
         self.w, self.h = width * FACE_W, width * FACE_H
@@ -99,8 +99,6 @@ class Draw:
         sx, sy, sw, sh = self.slot
         lift = _ease(elapsed / LIFT_MS)
         angle = math.pi * _ease((elapsed - LIFT_MS) / FLIP_MS)
-        scale_x = sw / self.w + (1 - sw / self.w) * lift
-        scale_y = sh / self.h + (1 - sh / self.h) * lift
         cx = sx + (m - sx) * lift
         cy = sy + (self.y - sy) * lift - self.h * (0.19 * math.sin(math.pi * lift) + 0.065 * math.sin(angle))
         cosine = math.cos(angle)
@@ -108,10 +106,11 @@ class Draw:
         depth = math.copysign(math.sin(angle), cosine) / (self.w * 2)
         if side == "cardfront":
             cv.delete("cardback")
-        tilt = (1 - lift) if self.tilted else 0
         # Interpolate the two basis vectors of the deck into the upright card.
-        ax, bx = scale_x * (1 - tilt / 2), -scale_y * tilt / 2
-        ay, by = scale_x * tilt * ASPECT / 2, scale_y * (1 - tilt * (1 - ASPECT / 2))
+        a, b, c, d = self.axes
+        sx_scale, sy_scale = (1 - lift) * sw / self.w, (1 - lift) * sh / self.h
+        ax, bx = lift + a * sx_scale, b * sy_scale
+        ay, by = c * sx_scale, lift + d * sy_scale
         for layer in ("shadow", side):
             dy = self.h * 0.09 * lift * (1 + cosine) / 2 if layer == "shadow" else 0
             for item, coords in self.shapes[layer]:

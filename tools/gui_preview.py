@@ -273,7 +273,7 @@ def sc_myturn(root, data, args):
     feed(win, welcome(data, 1), *history(),
          events(ev("turn", "এখন রহিম-এর চাল (রাউন্ড ৭)", pid=1)),
          make_state(data, players, OWNERS, phase="roll", current=1, last_dice=[3, 3], turn_left=58))
-    pump(root, 3.2)                          # let the "আপনার পালা" toast finish
+    pump(root, .3)
     return [("myturn", root)]
 
 
@@ -549,8 +549,16 @@ def selftest(args) -> int:
             fails.append("the landing did not restore the overview positions")
         if not win.primary.winfo_ismapped() or win.primary.winfo_toplevel() != root:
             fails.append("the local decision panel did not return after the landing")
-        if win.canvas.coords(win.turn_window) != [cg.mid(), cg.mid()]:
-            fails.append("decision panel was not centered")
+        def check_prompt():
+            button = win.primary
+            x = button.winfo_rootx() - root.winfo_rootx() + button.winfo_width() / 2
+            y = button.winfo_rooty() - root.winfo_rooty() + button.winfo_height() / 2
+            if max(abs(x - root.winfo_width()/2), abs(y - root.winfo_height()/2)) > 1:
+                fails.append(f"primary action is off-center at {x}, {y}")
+            if win.canvas.find_withtag("dice") or win.canvas.find_withtag("fair"):
+                fails.append("the previous roll was left on the board")
+
+        check_prompt()
         if root.winfo_width() != root.winfo_height() or any(root.resizable()):
             fails.append("the match window must be a fixed square")
         if win.cards.winfo_y() >= win.canvas.winfo_y() or win.details.winfo_ismapped():
@@ -596,6 +604,8 @@ def selftest(args) -> int:
         pump(root, (cg.motion.TURN_MS + cg.motion.THROW_MS) / 1000)
         if win.table.mode != "throw":
             fails.append("dice did not settle on the tilted board")
+        if len([i for i in win.canvas.find_withtag("dice") if win.canvas.type(i) == "image"]) != 2:
+            fails.append("both dice should be visible during the roll")
         if not win._tumble_faces or any(p.frame != cg.motion.ROLL_FRAMES - 1 for p in win._tumble_faces):
             fails.append("the settled dice were not held for reading")
         if win.anim_pos.get(1) != 4:
@@ -681,6 +691,7 @@ def selftest(args) -> int:
             fails.append("no-move roll left the decision panel hidden")
         feed(win, make_state(data, midgame_players(), OWNERS, phase="roll", current=1, last_dice=[4, 4]))
         pump(root, .15)
+        check_prompt()
         win.net.sent.clear()
         win.primary.invoke()
         if not win.net.sent or win.net.sent[-1][0] != "ROLL":

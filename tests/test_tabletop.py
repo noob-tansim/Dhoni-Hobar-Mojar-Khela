@@ -14,7 +14,7 @@ from zipfile import ZipFile
 
 import menu
 import motion
-from board_view import CLOSE, WIDTHS, SquareView, View, print_layout, print_frames, tilt_sequence
+from board_view import CLOSE, WIDTHS, SquareView, View, diagonal_axes, print_layout, print_frames, tilt_sequence
 from common import ROOT
 from soundtrack import Mixer, Music, WHDR_INQUEUE
 from tabletop import ART, Table
@@ -83,6 +83,12 @@ class DesktopTest(unittest.TestCase):
         tiles = json.loads((ROOT / "data/game_data.json").read_text(encoding="utf8"))["tiles"]
         anchors = print_layout(tiles)
         square = SquareView(552, 290, 290)
+        self.assertEqual(anchors["river"], (0.5, 0.5))
+        for deck, corner in (("community", 20), ("chance", 0)):
+            x, y = square.project(*anchors[deck])
+            self.assertAlmostEqual(x, y)
+            cx, cy = square.point(corner)
+            self.assertLess(max(abs(x - cx), abs(y - cy)), .22 * square.width)
         for width in (600, CLOSE):
             angled = View(width, 290, 290)
             for key, uv in anchors.items():
@@ -91,8 +97,8 @@ class DesktopTest(unittest.TestCase):
             for deck in ("community", "chance"):
                 x, y = angled.project(*anchors[deck])
                 lx, ly = angled.project(*anchors[deck + "_label"])
-                self.assertLess(lx, x)
-                self.assertGreater(ly, y)
+                self.assertAlmostEqual(lx, x)
+                self.assertLess(abs(ly - angled.cy), abs(y - angled.cy))
             for i in range(40):
                 for count in range(1, 7):
                     for p, q in zip(square.occupants(i, count), angled.occupants(i, count)):
@@ -100,6 +106,19 @@ class DesktopTest(unittest.TestCase):
                         x, y = angled.project(u, v)
                         self.assertAlmostEqual(x, q[0])
                         self.assertAlmostEqual(y, q[1])
+
+    def test_center_print_follows_jail_diagonal_through_every_tilt(self):
+        for flat, angle in print_frames():
+            a, b, c, d = diagonal_axes(flat, angle)
+            dx = dy = 0
+            for view in (SquareView(flat, 0, 0), View(angle, 0, 0)):
+                x0, y0 = view.point(10)
+                x1, y1 = view.point(30)
+                dx += x1 - x0
+                dy += y1 - y0
+            self.assertAlmostEqual(a * dy, c * dx)
+            self.assertGreater(a * dx + c * dy, 0)
+            self.assertGreater(a * d - b * c, 0)
 
     def test_dice_drop_and_settle(self):
         for die in (0, 1):

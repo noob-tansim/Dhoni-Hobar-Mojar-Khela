@@ -12,7 +12,7 @@ from PIL import Image, ImageColor, ImageDraw, ImageFilter
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from board_view import ASPECT, CLOSE, DECK_HEIGHT, DECK_WIDTH, WIDTHS, View, print_frames
+from board_view import ASPECT, CLOSE, DECK_HEIGHT, DECK_WIDTH, WIDTHS, View, diagonal_axes, print_frames
 from common import taka
 from gui_art import TOKEN_COLORS
 from motion import LEAN_STEPS, PIECE_SIZE, ROLL_COLUMNS, ROLL_FRAMES, ROLL_SIZE, SMALL_ROLL_SIZE
@@ -165,8 +165,14 @@ def lettering(data):
         image.putalpha(mask)
         return image
 
-    river = Image.new("RGBA", (460 * 4, 150 * 4))
-    waterfront(Pen(river, 4, 230, 182))
+    river = Image.new("RGBA", (460 * 4, 340 * 4))
+    waterfront(Pen(river, 4, 230, 184))
+    title = text_image(["ধনী হবার মজার খেলা"], 388, 48, "#ffe29c")
+    x, y = (river.width - title.width) // 2, 170 * 4 - title.height // 2
+    shadow = Image.new("RGBA", title.size, "#062329")
+    shadow.putalpha(title.getchannel("A"))
+    river.alpha_composite(shadow, (x, y + 10))
+    river.alpha_composite(title, (x, y))
     art = {"river": river}
     for deck, (name, motif, _) in DECK_STYLE.items():
         art[deck + "_label"] = text_image([name], 170, 20, "#ffe3a5")
@@ -205,13 +211,17 @@ def lettering(data):
             draw_motif(Surface(icon), tile["motif"], size * 2.5, size * 2.5, size * 4, "#163441")
             art[f"icon{i}"] = icon
 
-    def project(image, flat, angle):
+    def project(image, flat, angle, diagonal):
         # The two axis vectors are exactly those used to interpolate tile corners.
-        a, c = View(angle, 0, 0).project(1.5, 0.5)
-        b, d = View(angle, 0, 0).project(0.5, 1.5)
-        a, b, c, d = (a + flat) / 4000, b / 4000, c / 4000, (d + flat) / 4000
-        width = math.ceil(a * image.width - b * image.height) + 2
-        height = math.ceil(c * image.width + d * image.height) + 2
+        if diagonal:
+            a, b, c, d = diagonal_axes(flat, angle)
+        else:
+            a, c = View(angle, 0, 0).project(1.5, 0.5)
+            b, d = View(angle, 0, 0).project(0.5, 1.5)
+            a, d = a + flat, d + flat
+        a, b, c, d = a / 4000, b / 4000, c / 4000, d / 4000
+        width = math.ceil(abs(a) * image.width + abs(b) * image.height) + 2
+        height = math.ceil(abs(c) * image.width + abs(d) * image.height) + 2
         det = a * d - b * c
         a, b, c, d = d / det, -b / det, -c / det, a / det
         matrix = (
@@ -232,7 +242,7 @@ def lettering(data):
     with ZipFile(OUT / "labels.zip", "w") as labels, ZipFile(OUT / "waterfront.zip", "w") as sky:
         for flat, angle in print_frames():
             for key, image in art.items():
-                sprite = project(image, flat, angle)
+                sprite = project(image, flat, angle, key.startswith(("river", "community", "chance")))
                 buf = BytesIO()
                 if flat and angle:
                     sprite = sprite.quantize(colors=64, method=Image.Quantize.FASTOCTREE)
@@ -241,6 +251,12 @@ def lettering(data):
                 archive.writestr(
                     ZipInfo(f"{flat}-{angle}/{key}.png"), buf.getvalue(), compress_type=ZIP_DEFLATED
                 )
+                if key == "river" and not angle:
+                    # Keep the print in place behind a centered turn prompt.
+                    sprite.putalpha(sprite.getchannel("A").point(lambda alpha: alpha * 0.15))
+                    buf = BytesIO()
+                    sprite.save(buf, format="PNG")
+                    sky.writestr(ZipInfo(f"{flat}-0/watermark.png"), buf.getvalue(), compress_type=ZIP_DEFLATED)
 
 
 def board(data):
