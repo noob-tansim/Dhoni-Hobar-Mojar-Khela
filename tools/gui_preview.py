@@ -621,11 +621,16 @@ def selftest(args) -> int:
             fails.append(f"token should be walking between 4 and 13, is {mid}")
         if win._fly_n != flights or not balance_shown(1, 660) or not balance_shown(3, 435):
             fails.append("rent appeared before landing")
-        # 2. a newer STATE (no EVENT before it) ends the animation immediately
-        feed(win, make_state(data, midgame_players(), OWNERS, phase="act", current=1, last_dice=[4, 5]))
+        # 2. messages that arrive during the walk wait for the landing; Escape skips the walk
+        feed(win, events(ev("spectator", "একজন দর্শক এসেছেন")),
+             make_state(data, midgame_players(), OWNERS, phase="act", current=1, last_dice=[4, 5]))
+        pump(root, 0.3)
+        if not win.animating() or win.anim_pos.get(1, 0) < mid or win._fly_n != flights:
+            fails.append("a spectator joining cut off the walk")
+        win.escape(argparse.Namespace(widget=root))
         pump(root, 0.08)
-        if win.animating():
-            fails.append("a newer STATE did not finish the animation")
+        if win.animating() or win._backlog:
+            fails.append("Escape did not finish the animation and show the waiting state")
         if win.table.mode != "square" or win.tok_xy != win._targets():
             fails.append("interruption left an offset or airborne piece")
         if win._fly_n != flights + 1 or not balance_shown(1, 640) or not balance_shown(3, 455):

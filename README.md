@@ -14,7 +14,7 @@ Run `python client_gui.py` or double-click `demo_local.bat`. The launcher uses t
 2. Choose **LAN-এ যোগ দিন** to find a room, enter an address or spectate. Start the server separately for LAN play.
 3. **সেটিংস** saves your music, effects, camera and tutorial preferences on this computer. **খেলার নিয়ম** opens the guide.
 4. The fixed square match window shows every player’s cash at the top. The active player’s tab expands and gets a gold border. Click the strip for player details. Open chat, history, statistics or connection details from the bottom bar.
-5. Press **Esc** to close an open panel, finish an animation or open **মেনু** when the board is still. The server clock continues. Returning home ends local practice or disconnects you from a LAN room.
+5. Press **Esc** to close an open panel, skip an animation and any waiting moves, or open **মেনু** when the board is still. The server clock continues. Returning home ends local practice or disconnects you from a LAN room.
 
 | Full board | Dice roll | Following the piece |
 | --- | --- | --- |

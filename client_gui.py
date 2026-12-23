@@ -33,6 +33,7 @@ import threading
 import time
 import tkinter as tk
 import zipfile
+from collections import deque
 from tkinter import font as tkfont
 from tkinter import messagebox, ttk
 
@@ -94,6 +95,10 @@ FRAME_MS = 16                       # animation frame (target 60 fps)
 MAX_STEP_SQUARES = 12               # longer (or backward) moves jump in one arc
 TOAST_MS = 1900
 CARD_MS = 3000                      # a drawn card stays on the felt this long
+# While rolls wait to be shown, the display speeds up. Past these limits it skips to the live state.
+MAX_PACE = 3.0
+MAX_BEHIND_S = 12.0
+MAX_TURN_WAIT_S = 8.0               # the local player's own turn is waiting
 FATAL_CODES = {"BAD_PASSWORD", "GAME_STARTED", "BAD_VERSION", "ROOM_FULL", "SERVER_FULL", "BAD_NAME"}
 
 
@@ -1012,6 +1017,9 @@ class GameWindow:
         self._before_move = None  # Financial panels keep the previous snapshot until landing.
         self._landing_events = []
         self._turning = False
+        self._backlog = deque()                  # (arrival time, type, data) held back by an animation
+        self._skipping = False                   # True while the backlog is applied without animation
+        self._step_pace = 1.0
         self._toast_q: list = []
         self._toast_job = None
 
@@ -1479,11 +1487,10 @@ class GameWindow:
     def on_message(self, msg):
         mtype, d = msg.get("type"), msg.get("data") or {}
         if mtype == "WELCOME":
+            self._catch_up()                 # a reconnect is followed by a fresh STATE
             self.on_welcome(d)
-        elif mtype == "EVENT":
-            self.on_events(d.get("events") or [])
-        elif mtype == "STATE":
-            self.on_state(d)
+        elif mtype in ("EVENT", "STATE"):
+            self._receive(mtype, d)
         elif mtype == "CHAT":
             self.add_chat(d.get("name", "?"), d.get("text", ""))
         elif mtype == "ERROR":
@@ -1502,6 +1509,7 @@ class GameWindow:
             text = d.get("bn") or d.get("en", "")
             self.add_event(text, "error")
             if d.get("replaced"):
+                self._backlog.clear()
                 self.primary_cmd = None
                 self.state = None
                 self._show_prompt(False)
@@ -1510,6 +1518,80 @@ class GameWindow:
             if d.get("resumable"):          # server restarts from its autosave: net_client reconnects
                 self.conn_text, self.conn_level = "পুনঃসংযোগ হচ্ছে… (সার্ভার আবার চালু হচ্ছে)", "warning"
                 self._update_status_label()
+
+    # ---------------------------------------------------------------- presentation order
+    def _receive(self, mtype, d):
+        """Show EVENT and STATE in server order. An animation holds back whatever follows its own STATE."""
+        self._backlog.append((time.monotonic(), mtype, d))
+        if mtype == "STATE" and self.animating() and (d.get("auction") or d.get("state") != "playing"):
+            self._catch_up()                 # a timed auction or the result cannot wait
+        else:
+            self._drain()
+
+    def _drain(self):
+        self._jobs.pop("drain", None)
+        while self.alive and self._backlog and (
+                not self.animating() or (self._expect_companion and self._backlog[0][1] == "STATE")):
+            self._show_next()
+
+    def _show_next(self):
+        received, mtype, d = self._backlog.popleft()
+        try:
+            if mtype == "EVENT":
+                self.on_events(d.get("events") or [])
+            else:
+                self.on_state(d, received)
+        except Exception:                    # one bad message must never block the ones behind it
+            self.log.exception(f"GUI failed to handle {mtype}")
+
+    def _catch_up(self):
+        """Skip to the live state. Every event is still logged and settled once."""
+        if not self._backlog:
+            return
+        self._skipping = True
+        try:
+            self._finish_animation()
+            while self._backlog:
+                self._show_next()
+        finally:
+            self._skipping = False
+
+    def _turn_waiting(self):
+        """The queued STATE that gives the local player the turn, as (arrival time, STATE), or None."""
+        if self.spectator or self.my_id is None or (self.state or {}).get("current") == self.my_id:
+            return None                      # nothing to wait for, or the turn is already on screen
+        found = None
+        for received, mtype, d in self._backlog:
+            if mtype == "STATE":
+                mine = d.get("state") == "playing" and d.get("current") == self.my_id
+                found = (found or (received, d)) if mine else None
+        return found
+
+    def _pace(self):
+        """Animation speed: 1 normally, faster for each waiting roll, fastest when the own turn waits."""
+        if self._turn_waiting():
+            return MAX_PACE
+        rolls = sum(mtype == "EVENT" and any(e.get("kind") in ("dice", "move", "card") for e in d.get("events") or [])
+                    for _, mtype, d in self._backlog)
+        return min(MAX_PACE, 1.0 + rolls)
+
+    def _hold_ms(self, ms):
+        return max(1, round(ms / self._pace()))
+
+    def _check_backlog(self):
+        """Give up on the waiting animations once the display is too far behind the game."""
+        if not self._backlog:
+            return
+        now = time.monotonic()
+        late = now - self._backlog[0][0] > MAX_BEHIND_S
+        turn = self._turn_waiting()
+        if turn and not late:
+            received, d = turn
+            secs = d.get("turn_seconds_left")
+            limit = min(MAX_TURN_WAIT_S, secs / 4) if isinstance(secs, (int, float)) else MAX_TURN_WAIT_S
+            late = now - received > limit
+        if late:
+            self._catch_up()
 
     def on_welcome(self, d):
         self.new_arrival = not self.welcomed and not d.get("reconnected")
@@ -1641,8 +1723,9 @@ class GameWindow:
         else:
             self.add_event("ছক্কার প্রমাণ এসেছে (যাচাই করা হয়নি)", "sys")
 
-    def on_state(self, d):
-        # A timed auction, game over or unrelated snapshot supersedes the presentation.
+    def on_state(self, d, received=None):
+        """received: when the snapshot arrived. Its countdowns run from then, not from when it is shown."""
+        # A timed auction or game over supersedes the presentation.
         if not self._expect_companion or d.get("auction") or d["state"] != "playing":
             self._finish_animation()
         self._expect_companion = False
@@ -1677,7 +1760,7 @@ class GameWindow:
                 prev.get("current") != d.get("current") or prev.get("tiles") != d.get("tiles")
                 or prev.get("phase") != d.get("phase")):
             self.deed_popup.destroy()
-        now = time.monotonic()
+        now = time.monotonic() if received is None else received
         secs = d.get("turn_seconds_left")
         self.deadline = now + secs if isinstance(secs, (int, float)) else None
         a, asecs = d.get("auction"), d.get("auction_seconds_left")
@@ -1822,6 +1905,8 @@ class GameWindow:
             return
         if self.details.winfo_ismapped():
             self.hide_details()
+        elif self._backlog:
+            self._catch_up()                 # straight to the live board
         elif self.animating():
             self._finish_animation()
         else:
@@ -2110,7 +2195,7 @@ class GameWindow:
         self.leave_board(None)
         self.canvas.delete("landing", "dice")
         focus = self.tok_xy[focus_pid] if focus_pid is not None else None
-        duration = motion.FOCUS_MS if focus is not None else motion.TURN_MS
+        duration = (motion.FOCUS_MS if focus is not None else motion.TURN_MS) / self._pace()
         self.table.begin_turn(self.board, returning, self.state, self.anim_pos, self.token_colors(), focus)
         self._layout_timer()
         start = time.monotonic()
@@ -2138,7 +2223,7 @@ class GameWindow:
     def _focus_player(self, pid):
         self.table.follow(*self.tok_xy[pid], self.board["tiles"][self.anim_pos[pid]])
         self._raise_overlays()
-        self._anim_job = self.root.after(motion.FOCUS_HOLD_MS, self._anim_next_square)
+        self._anim_job = self.root.after(self._hold_ms(motion.FOCUS_HOLD_MS), self._anim_next_square)
 
     def _pan_to(self, point, callback):
         """Pan across the tilted board, preserving the current zoom and all token positions."""
@@ -2146,10 +2231,10 @@ class GameWindow:
         self.canvas.itemconfigure("landing-caption", state="hidden")
         x, y = (self.table.m - offset for offset in self.table.offset)
         tx, ty = point
-        start = time.monotonic()
+        start, duration = time.monotonic(), motion.PAN_MS / self._pace()
 
         def frame():
-            t = min(1, (time.monotonic() - start) * 1000 / motion.PAN_MS)
+            t = min(1, (time.monotonic() - start) * 1000 / duration)
             t = t * t * (3 - 2 * t)
             self.table.pan_to(x + (tx - x) * t, y + (ty - y) * t)
             if t < 1:
@@ -2170,8 +2255,12 @@ class GameWindow:
     # ---------------------------------------------------------------- animation (after() only)
     def _start_animation(self, moves, dice, landing=None):
         """Present the roll, hold the result and follow the authoritative route."""
-        self._finish_animation()  # a new batch replaces any running animation
+        self._finish_animation()  # normally idle here: _receive() holds back later batches
         self._landing_events = landing or []
+        if self._skipping:
+            self._expect_companion = False
+            self._settle_landing()
+            return
         if self.state and not self.tok_xy:
             self._place_tokens()
         steps = []
@@ -2226,7 +2315,7 @@ class GameWindow:
                 point = self.table.view.project(*self.table.anchors[path["deck"]])
 
                 def lift():
-                    self._anim_job = self.root.after(motion.FOCUS_HOLD_MS, self.show_card, path)
+                    self._anim_job = self.root.after(self._hold_ms(motion.FOCUS_HOLD_MS), self.show_card, path)
 
                 self._pan_to(point, lift)
             else:
@@ -2246,7 +2335,7 @@ class GameWindow:
         if not path:
             self.anim_queue.pop(0)
         self._touched_down = False
-        self._step_start = time.monotonic()
+        self._step_start, self._step_pace = time.monotonic(), self._pace()
         self._tween(pid, origin, target, dict(self.tok_xy), self._targets())
 
     def _tween(self, walker, origin, target, start, end):
@@ -2254,7 +2343,7 @@ class GameWindow:
         last = not self.anim_queue or self._next_is_card()
         jumping = (target - origin) % 40 != 1
         corner = origin % 10 == 0 or target % 10 == 0
-        elapsed = (time.monotonic() - self._step_start) * 1000
+        elapsed = (time.monotonic() - self._step_start) * 1000 * self._step_pace
         t = min(1.0, elapsed / motion.step_ms(origin, target, last))
         hop = motion.hop_at(t, last, corner)
         if hop.travel == 1 and not self._touched_down:
@@ -2286,7 +2375,7 @@ class GameWindow:
         elif not last:
             self._anim_job = self.root.after_idle(self._anim_next_square)
         else:
-            self._anim_job = self.root.after(motion.LAND_MS, self._anim_next_square)
+            self._anim_job = self.root.after(self._hold_ms(motion.LAND_MS), self._anim_next_square)
 
     def _pose_token(self, pid, x, y, direction, hop, jumping, accent):
         resting = self.token_styles[pid][0]
@@ -2324,6 +2413,8 @@ class GameWindow:
         self._settle_landing()
         if self.practice_room:
             self.practice_room.presentation_ready.set()
+        if self._backlog and not self._skipping and "drain" not in self._jobs:
+            self._jobs["drain"] = self.root.after(FRAME_MS, self._drain)
 
     def animating(self) -> bool:
         return bool(self._turning or self.anim_pos or self.anim_queue or self._tumble_faces is not None)
@@ -2332,16 +2423,16 @@ class GameWindow:
         self.sfx("dice")
         self._final_dice = list(final)
         self._impacts = 0
-        self._throw_start = time.monotonic()
+        self._throw_start, self._throw_pace = time.monotonic(), self._pace()
         self._tumble_step()
 
     def _tumble_step(self):
-        elapsed = (time.monotonic() - self._throw_start) * 1000
+        elapsed = (time.monotonic() - self._throw_start) * 1000 * self._throw_pace
         self._tumble_job = None
         if elapsed >= motion.THROW_MS:
             self._tumble_faces = [motion.throw_at(motion.THROW_MS, k) for k in range(2)]
             self._draw_dice()
-            self._tumble_job = self.root.after(motion.READ_MS, self._begin_walk)
+            self._tumble_job = self.root.after(self._hold_ms(motion.READ_MS), self._begin_walk)
             return
         impacts = sum(elapsed >= ms for ms in motion.IMPACT_MS)
         if impacts > self._impacts:
@@ -2400,18 +2491,25 @@ class GameWindow:
         cv = self.canvas
         draw = card_draw.Draw(cv, deck, self.table.deck_slot(deck), mid(), self.table.square.width,
                               card, FONTS, tilted=self.table.mode != "square")
-        start = time.monotonic()
+        start, pace = time.monotonic(), self._pace()
 
         def frame():
-            if not draw.frame((time.monotonic() - start) * 1000):
+            if not draw.frame((time.monotonic() - start) * 1000 * pace):
                 self._anim_job = self.root.after(FRAME_MS, frame)
                 return
             if len(self.anim_queue) == 1:
                 self._settle_landing(effects[0] if "amount" in card else None)
                 self.request_render()
-            self._anim_job = self.root.after(CARD_MS, self._dismiss_card)
+            self._hold_card(CARD_MS)
 
         frame()
+
+    def _hold_card(self, left):
+        """Keep the face up. It needs reading time, so waiting rolls at most halve the hold."""
+        if left <= 0:
+            self._dismiss_card()
+        else:
+            self._anim_job = self.root.after(100, self._hold_card, left - 100 * min(2.0, self._pace()))
 
     def _dismiss_card(self):
         if not self._next_is_card():
@@ -2708,6 +2806,7 @@ class GameWindow:
         if not self.alive:
             return
         self._ticks += 1
+        self._check_backlog()
         self._update_auction_ring()
         if self._ticks % 5 == 0:
             self._update_timer_text()

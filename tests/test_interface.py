@@ -1,6 +1,7 @@
 """Client-side decision and layout checks. No active network connection required."""
 import unittest
 from array import array
+from collections import deque
 from unittest.mock import Mock, call, patch
 
 import client_gui as gui
@@ -132,7 +133,8 @@ class InterfaceTest(unittest.TestCase):
         w.table = Mock(mode="square", close=False)
         w.tok_xy = {1: (0, 0)}
         w.anim_queue, w.anim_pos, w._keys, w._landing_events = [], {}, {}, []
-        w._turning = w.camera = False
+        w._turning = w.camera = w._skipping = w._expect_companion = False
+        w._backlog, w._jobs, w.alive, w.log = deque(), {}, True, Mock()
         w._anim_job = w._tumble_job = w._tumble_faces = None
         w.practice_room = w.turn_window = None
         return w
@@ -182,6 +184,127 @@ class InterfaceTest(unittest.TestCase):
         w.on_events([dict(claw, frm=2, pid=1)])
         w.fly_money.assert_called_once_with(2, None, 6)
         w.toast.assert_not_called()
+
+    # DH-03 and DH-21: later messages wait for the running animation
+    WALK = [{"kind": "dice", "dice": [1, 3]}, {"kind": "move", "pid": 2, "frm": 0, "to": 4},
+            {"kind": "pay", "frm": 2, "amount": 200, "en": "Tax"}]
+
+    def walking_window(self):
+        """Player 2 is on the way to the tax square. Its own STATE has already arrived."""
+        w = self.movement_window()
+        w.tok_xy = {1: (0, 0), 2: (0, 0)}
+        self.shown = []
+
+        def on_state(d, received=None):
+            if d.get("auction") or d["state"] != "playing":
+                w._finish_animation()
+            w._expect_companion, w.state = False, d
+            self.shown.append((d["name"], received))
+        w.on_state = on_state
+        w.state = self.snap("start")
+        w._start_tumble = lambda dice: setattr(w, "_tumble_faces", dice)
+        w._receive("EVENT", {"events": self.WALK})
+        w._receive("STATE", self.snap("walk"))
+        self.assertTrue(w.animating())
+        return w
+
+    def snap(self, name, **kw):
+        return {**self.state, "name": name, "current": 2, **kw}
+
+    def names(self):
+        return [name for name, _ in self.shown]
+
+    def logged(self, w):
+        return [c.args[0] for c in w.add_event.call_args_list if c.args[0]]
+
+    def test_spectators_joining_and_leaving_do_not_disturb_a_walk(self):
+        w = self.walking_window()
+        for text in ("join", "leave"):
+            w._receive("EVENT", {"events": [{"kind": "spectator", "en": text}]})
+            w._receive("STATE", self.snap(text))
+        self.assertTrue(w.animating())
+        self.assertEqual(len(w._landing_events), 1)          # the tax is still waiting for the landing
+        w.fly_money.assert_not_called()
+        self.assertEqual(self.names(), ["walk"])
+        w._finish_animation()                                # what the last landing frame does
+        w.fly_money.assert_called_once_with(2, None, 200)
+        w._drain()
+        self.assertEqual(self.names(), ["walk", "join", "leave"])
+        self.assertEqual(self.logged(w), ["Tax", "join", "leave"])
+        w.fly_money.assert_called_once()
+
+    def test_the_next_roll_waits_for_the_current_one(self):
+        w = self.walking_window()
+        w._receive("EVENT", {"events": [{"kind": "buy", "pid": 2, "en": "bought"}]})
+        w._receive("STATE", self.snap("bought"))
+        w._receive("EVENT", {"events": self.WALK})
+        w._receive("STATE", self.snap("second walk"))
+        w._receive("EVENT", {"events": [{"kind": "turn", "pid": 3, "en": "next"}]})
+        w._receive("STATE", self.snap("next"))
+        self.assertEqual(self.names(), ["walk"])
+        self.assertEqual(w._pace(), 2.0)                     # one roll is waiting
+        w._finish_animation()
+        w._drain()
+        self.assertTrue(w.animating())
+        self.assertEqual(self.names(), ["walk", "bought", "second walk"])
+        self.assertEqual(w._pace(), 1.0)
+        w._finish_animation()
+        w._drain()
+        self.assertEqual(self.names()[-1], "next")
+        self.assertFalse(w._backlog)
+
+    def test_auctions_and_results_skip_to_the_live_state(self):
+        for last in ({"auction": {"tile": 5}}, {"state": "over"}):
+            w = self.walking_window()
+            w._receive("EVENT", {"events": self.WALK})
+            w._receive("STATE", self.snap("second walk"))
+            w._receive("EVENT", {"events": [{"kind": "info", "en": "urgent"}]})
+            w._receive("STATE", self.snap("urgent", **last))
+            self.assertFalse(w.animating())
+            self.assertFalse(w._backlog or w._skipping)
+            self.assertEqual(self.names(), ["walk", "second walk", "urgent"])
+            self.assertEqual(self.logged(w), ["Tax", "Tax", "urgent"])
+            self.assertEqual(w.fly_money.call_count, 2)      # each payment settled once
+
+    def test_own_turn_speeds_up_the_display_and_never_waits_long(self):
+        w = self.walking_window()
+        w._receive("STATE", self.snap("mine", current=1, turn_seconds_left=20))
+        arrived = w._backlog[0][0]
+        self.assertEqual(w._pace(), gui.MAX_PACE)
+        with patch("client_gui.time.monotonic", return_value=arrived + 4.9):
+            w._check_backlog()
+            self.assertTrue(w.animating())
+        with patch("client_gui.time.monotonic", return_value=arrived + 5.1):    # a quarter of the turn
+            w._check_backlog()
+        self.assertFalse(w.animating())
+        self.assertEqual(self.shown[-1], ("mine", arrived))
+
+    def test_long_backlog_is_skipped(self):
+        w = self.walking_window()
+        for k in range(5):
+            w._receive("EVENT", {"events": self.WALK})
+            w._receive("STATE", self.snap(f"walk {k}"))
+        self.assertEqual(w._pace(), gui.MAX_PACE)
+        with patch("client_gui.time.monotonic", return_value=w._backlog[0][0] + gui.MAX_BEHIND_S + 1):
+            w._check_backlog()
+        self.assertEqual(self.names()[-1], "walk 4")
+        self.assertFalse(w.animating() or w._backlog)
+
+    def test_a_bad_message_does_not_block_the_queue(self):
+        w = self.walking_window()
+        w._receive("EVENT", {"events": [None]})
+        w._receive("STATE", self.snap("after"))
+        w._finish_animation()
+        w._drain()
+        w.log.exception.assert_called_once()
+        self.assertEqual(self.names()[-1], "after")
+
+    def test_countdowns_run_from_the_arrival_of_a_snapshot(self):
+        w = self.movement_window()
+        w.new_arrival = w.waiting_for_bots = False
+        w.guide = w.trade_dialog = w.deed_popup = None
+        w.on_state({**self.state, "turn_seconds_left": 30}, 100.0)
+        self.assertEqual(w.deadline, 130.0)
 
     def test_standalone_payment_has_no_delay(self):
         w = self.movement_window()

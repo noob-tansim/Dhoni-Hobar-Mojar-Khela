@@ -2,9 +2,9 @@
 
 **Review date** 2026-12-23 · **Branch** `abd` · **Baseline** `7a72f0e` · **Platform** Windows
 
-39 open items. DH-20 is fixed. Start with **DH-01** because a damaged save can appear to load successfully and leave the room unable to advance. DH-02, DH-04, DH-32 and DH-35 need explicit game-rule decisions. DH-18 is intermittent. The other findings were reproducible.
+37 open items. DH-03, DH-20 and DH-21 are fixed. Start with **DH-01** because a damaged save can appear to load successfully and leave the room unable to advance. DH-02, DH-04, DH-32 and DH-35 need explicit game-rule decisions. DH-18 is intermittent. The other findings were reproducible.
 
-DH-20 to DH-40 come from a second pass focused on transitions, interface behavior and transaction accuracy. Among these, start with DH-21 to DH-24.
+DH-20 to DH-40 come from a second pass focused on transitions, interface behavior and transaction accuracy. Among these, start with DH-22 to DH-24.
 
 Use the IDs to schedule fixes independently. Check an item off after its regression test passes and the full suite stays green. Source links refer to the baseline. The audit changed no game behavior.
 
@@ -35,9 +35,10 @@ Use the IDs to schedule fixes independently. Check an item off after its regress
 
 ### DH-03 · Spectator activity cuts off movement and releases payments early
 
-- [ ] Preserve the active animation and pending balance changes through spectator joins and departures.
+- [x] Preserve the active animation and pending balance changes through spectator joins and departures.
 - **Reproduce** — Start a roll from square 0 to tax on 4. During the tilt, deliver the spectator event sent when someone starts watching. In a live Tk window the animation flag went from true to false and the deferred payment count fell from one to zero before the first hop. The new batch calls `_finish_animation()`, which settles the landing. An unrelated snapshot can also end the animation.
 - **Done when** — Join and leave from a second client during a walk and a card draw. Movement continues, the balance changes once at the correct point and the spectator count updates. Timed auctions and terminal state changes must still take priority.
+- **Fixed** — Together with DH-21. Spectator events and their snapshots now wait for the landing. Tested with a unit test and with 28 spectators joining and leaving during a live match, with no roll interrupted.
 - **Trace** — [Spectator join](server.py#L751), [departure](server.py#L776), [event handling](client_gui.py#L1532), [snapshots](client_gui.py#L1640), [animation replacement](client_gui.py#L2167), [settlement](client_gui.py#L2306).
 
 ### DH-04 · A pending trade can spend a winning bid and bankrupt the bidder
@@ -59,10 +60,13 @@ Use the IDs to schedule fixes independently. Check an item off after its regress
 
 ### DH-21 · Ordinary moves by faster players cut off the roll animation
 
-- [ ] Queue or merge ordinary event batches so the current roll finishes before the next one is presented.
+- [x] Queue or merge ordinary event batches so the current roll finishes before the next one is presented.
 - **Reproduce** — Join a LAN room with two bots that act after 0.4 s. Across three matches 22 of 35 roll animations ended before the piece took a step. The triggers were normal `buy` and `turn` events. Some landing payments were released early and one card was never shown. With three bots and a 3 s delay, 3 of 6 rolls were still cut, all by `buy`. The practice room waits for the presentation and lost none of 11 rolls.
 - **Scope** — This shares the `_finish_animation()` path with DH-03. A fix limited to spectator events would leave this case open.
 - **Done when** — Every roll in a match with fast bots shows its dice, route and card. Payments appear on landing. The display catches up without delaying auctions, the local player's turn or the final result.
+- **Fixed** — `GameWindow._receive()` shows events and snapshots in server order after the running animation. Waiting rolls play up to three times faster. Auctions, the final result and reconnects still skip to the live state at once, and so does Escape. Countdowns run from the arrival of a snapshot.
+- **Result** — With three bots at 3 s, 0 of 11 rolls were cut. With three bots at 0.4 s, 2 of 12 were cut, one by the wait limit and one by the end of the match. Before the fix 7 of 9 were cut.
+- **Limits** — The display skips ahead when the local player's turn has waited 8 s, or a quarter of the turn time if shorter, or when anything has waited 12 s. A roll interrupted by an auction is still cut. See DH-28 for the final roll.
 - **Trace** — [Event handling](client_gui.py#L1532), [snapshots](client_gui.py#L1640), [animation replacement](client_gui.py#L2167), [practice gate](client_gui.py#L2194).
 
 ### DH-22 · Double-clicking Buy also ends the turn or rolls again
