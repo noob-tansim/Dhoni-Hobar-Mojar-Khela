@@ -99,6 +99,8 @@ CARD_MS = 3000                      # a drawn card stays on the felt this long
 MAX_PACE = 3.0
 MAX_BEHIND_S = 12.0
 MAX_TURN_WAIT_S = 8.0               # the local player's own turn is waiting
+DOUBLE_CLICK_S = 0.5                # ignore a repeated click this soon after the primary action changed
+REPLY_WAIT_S = 5.0                  # allow another click if the server never answers
 FATAL_CODES = {"BAD_PASSWORD", "GAME_STARTED", "BAD_VERSION", "ROOM_FULL", "SERVER_FULL", "BAD_NAME"}
 
 
@@ -1020,6 +1022,9 @@ class GameWindow:
         self._backlog = deque()                  # (arrival time, type, data) held back by an animation
         self._skipping = False                   # True while the backlog is applied without animation
         self._step_pace = 1.0
+        self._primary_sent = None                # when the primary command now awaiting its result was sent
+        self._primary_key = None                 # the decision its button offers, and since when
+        self._primary_shown = self._primary_click = 0.0
         self._toast_q: list = []
         self._toast_job = None
 
@@ -1487,6 +1492,7 @@ class GameWindow:
     def on_message(self, msg):
         mtype, d = msg.get("type"), msg.get("data") or {}
         if mtype == "WELCOME":
+            self._forget_click()
             self._catch_up()                 # a reconnect is followed by a fresh STATE
             self.on_welcome(d)
         elif mtype in ("EVENT", "STATE"):
@@ -1494,6 +1500,7 @@ class GameWindow:
         elif mtype == "CHAT":
             self.add_chat(d.get("name", "?"), d.get("text", ""))
         elif mtype == "ERROR":
+            self._forget_click()
             code = d.get("code")
             text = d.get("bn") or d.get("en") or code or ""
             if code == "BAD_PASSWORD":
@@ -2017,8 +2024,20 @@ class GameWindow:
             self.open_deed_popup(self.me()["pos"] if tile is None else tile)
 
     def on_primary(self):
-        if self.primary_cmd and not self.animating():
-            self.primary_cmd()
+        now = time.monotonic()
+        previous, self._primary_click = self._primary_click, now
+        if not self.primary_cmd or self.animating():
+            return
+        if self._primary_sent is not None and now - self._primary_sent < REPLY_WAIT_S:
+            return                           # the first click is still on its way
+        if now - self._primary_shown < DOUBLE_CLICK_S and now - previous < 2 * DOUBLE_CLICK_S:
+            return                           # a double-click meant for the previous action
+        if getattr(self.net, "connected", False) and (self.state or {}).get("phase") != "debt":
+            self._primary_sent = now
+        self.primary_cmd()
+
+    def _forget_click(self):
+        self._primary_sent = None
 
     def bid(self, amount):
         self.send_cmd("BID", {"amount": int(amount)})
@@ -3076,6 +3095,10 @@ class GameWindow:
             cmd, text, enabled, accent = (lambda: self.select_tab("assets")), \
                 f"ঋণ {taka(-me['cash'])} — সম্পদ দেখুন", True, RED
         self.primary_cmd = cmd if enabled else None
+        key = (s.get("state"), phase, s.get("current"), s.get("roll_no"))
+        if key != self._primary_key:         # the previous click has taken effect
+            self._primary_key, self._primary_shown = key, time.monotonic()
+            self._forget_click()
         set_button(self.primary, enabled, accent=accent, text=text)
         rules = self.board["rules"] if self.board else {}
         bail = rules.get("jail_bail", 50)

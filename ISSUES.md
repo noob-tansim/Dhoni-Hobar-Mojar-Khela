@@ -2,9 +2,9 @@
 
 **Review date** 2026-12-23 · **Branch** `abd` · **Baseline** `7a72f0e` · **Platform** Windows
 
-37 open items. DH-03, DH-20 and DH-21 are fixed. Start with **DH-01** because a damaged save can appear to load successfully and leave the room unable to advance. DH-02, DH-04, DH-32 and DH-35 need explicit game-rule decisions. DH-18 is intermittent. The other findings were reproducible.
+36 open items. DH-03 and DH-20 to DH-22 are fixed. Start with **DH-01** because a damaged save can appear to load successfully and leave the room unable to advance. DH-02, DH-04, DH-32 and DH-35 need explicit game-rule decisions. DH-18 is intermittent. The other findings were reproducible.
 
-DH-20 to DH-40 come from a second pass focused on transitions, interface behavior and transaction accuracy. Among these, start with DH-22 to DH-24.
+DH-20 to DH-40 come from a second pass focused on transitions, interface behavior and transaction accuracy. Among these, start with DH-23 and DH-24.
 
 Use the IDs to schedule fixes independently. Check an item off after its regression test passes and the full suite stays green. Source links refer to the baseline. The audit changed no game behavior.
 
@@ -71,9 +71,10 @@ Use the IDs to schedule fixes independently. Check an item off after its regress
 
 ### DH-22 · Double-clicking Buy also ends the turn or rolls again
 
-- [ ] Ignore primary-button clicks until the server answers and the new action has been visible for a short time.
+- [x] Ignore primary-button clicks until the server answers and the new action has been visible for a short time.
 - **Reproduce** — Double-click `কিনুন`. The first click sends `BUY`. The button becomes `চাল শেষ করুন` under the cursor and a second click 120 ms later sends `END_TURN`. After doubles it becomes `পাশা ফেলুন` and the second click sends `ROLL`. Separately, two clicks on `পাশা ফেলুন` before the reply send `ROLL` twice.
 - **Done when** — A double-click on any primary action sends one command. Deliberate play stays responsive and the button recovers after an error or reconnect.
+- **Fixed** — One click sends one command. Further clicks are ignored until the turn, phase or roll changes, an error or reconnect arrives, or 5 s pass. A repeated click within 0.5 s of the button changing is also ignored. The first click of a turn is never delayed.
 - **Trace** — [Primary click](client_gui.py#L1930), [action selection](client_gui.py#L2933).
 
 ### DH-23 · A pending trade offer disappears after the proposer rolls

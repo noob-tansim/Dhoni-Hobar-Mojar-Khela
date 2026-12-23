@@ -306,6 +306,88 @@ class InterfaceTest(unittest.TestCase):
         w.on_state({**self.state, "turn_seconds_left": 30}, 100.0)
         self.assertEqual(w.deadline, 130.0)
 
+    # DH-22: a double-click on the primary button sends one command
+    def primary_window(self):
+        w = self.movement_window()
+        w.sent, w.now = [], 100.0
+        w.net = Mock(connected=True)
+        w.send_cmd = lambda cmd, data=None: w.sent.append(cmd)
+        w.primary, w.secondary, w.action_bar, w.spect_banner = (Mock(accent=gui.GOLD) for _ in range(4))
+        w.buttons = {k: Mock(accent=gui.GOLD) for k in ("deed", "assets", "decline", "bail", "card", "trade", "bankrupt")}
+        w.canvas.find_withtag.return_value = ()
+        w._show_prompt, w.can_propose_trade, w.select_tab = Mock(), Mock(return_value=False), Mock()
+        w._forget_click()
+        w._primary_key, w._primary_shown, w._primary_click = None, 0.0, 0.0
+        clock = patch("client_gui.time.monotonic", side_effect=lambda: w.now)
+        clock.start()
+        self.addCleanup(clock.stop)
+        return w
+
+    def show(self, w, phase, roll_no, **kw):
+        w.state = {**self.state, "phase": phase, "roll_no": roll_no, "pending_buy": 3, **kw}
+        w.refresh_actions()
+
+    def test_double_click_on_buy_does_not_end_the_turn_or_roll(self):
+        for after in ("act", "roll"):                        # "roll" follows doubles
+            w = self.primary_window()
+            self.show(w, "buy", 5)
+            w.on_primary()
+            w.now += .05
+            self.show(w, after, 5)                           # the reply swaps the action under the cursor
+            w.now += .12
+            w.on_primary()
+            self.assertEqual(w.sent, ["BUY"])
+            w.now += 1
+            w.on_primary()                                   # a deliberate click still works
+            self.assertEqual(w.sent, ["BUY", {"act": "END_TURN", "roll": "ROLL"}[after]])
+
+    def test_clicks_before_the_reply_send_one_command(self):
+        w = self.primary_window()
+        self.show(w, "roll", 5)
+        w.on_primary()
+        for _ in range(3):
+            w.now += .3
+            self.show(w, "roll", 5)                          # e.g. a spectator joined: still the same action
+            w.on_primary()
+        self.assertEqual(w.sent, ["ROLL"])
+        w._forget_click()                                    # the server refused it, or we reconnected
+        w.now += .3
+        w.on_primary()
+        self.assertEqual(w.sent, ["ROLL", "ROLL"])
+
+    def test_lost_reply_does_not_lock_the_button(self):
+        w = self.primary_window()
+        self.show(w, "roll", 5)
+        w.on_primary()
+        w.now += gui.REPLY_WAIT_S + .1
+        w.on_primary()
+        self.assertEqual(w.sent, ["ROLL", "ROLL"])
+
+    def test_first_click_of_a_turn_is_immediate_and_offline_clicks_do_not_lock(self):
+        w = self.primary_window()
+        self.show(w, "roll", 5)
+        w.net.connected = False
+        w.on_primary()                                       # send_cmd() only shows a notice
+        w.net.connected = True
+        w.now += .6
+        w.on_primary()
+        self.assertEqual(w.sent, ["ROLL", "ROLL"])
+        self.show(w, "debt", 6, players=[{"id": 1, "cash": -50, "bankrupt": False}])
+        w.now += 2
+        w.on_primary()
+        w.now += 2
+        w.on_primary()                                       # opening the assets sends nothing to wait for
+        self.assertEqual(w.select_tab.call_count, 2)
+
+    def test_error_reply_releases_the_button(self):
+        w = self.primary_window()
+        self.show(w, "roll", 5)
+        w.now += .6
+        w.on_primary()
+        w.on_message({"type": "ERROR", "data": {"code": "STALE_PLAY", "en": "The turn changed"}})
+        w.on_primary()
+        self.assertEqual(w.sent, ["ROLL", "ROLL"])
+
     def test_standalone_payment_has_no_delay(self):
         w = self.movement_window()
         w.on_events([{"kind": "pay", "frm": 1, "amount": 50}])
