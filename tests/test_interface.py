@@ -170,6 +170,19 @@ class InterfaceTest(unittest.TestCase):
         w.fly_money.assert_called_once_with(1, 2, 50)
         w.toast.assert_called_once_with("Rent", "bad")
 
+    def test_clawback_waits_for_landing_and_warns_only_the_player_who_repays(self):
+        claw = {"kind": "clawback", "frm": 1, "pid": 2, "amount": 6, "en": "Repaid"}
+        w = self.movement_window()
+        w.on_events([{"kind": "move", "pid": 1, "frm": 0, "to": 2}, claw])
+        w.fly_money.assert_not_called()
+        w._finish_animation()
+        w.fly_money.assert_called_once_with(1, None, 6)
+        w.toast.assert_called_once_with("Repaid", "bad")
+        w = self.movement_window()
+        w.on_events([dict(claw, frm=2, pid=1)])
+        w.fly_money.assert_called_once_with(2, None, 6)
+        w.toast.assert_not_called()
+
     def test_standalone_payment_has_no_delay(self):
         w = self.movement_window()
         w.on_events([{"kind": "pay", "frm": 1, "amount": 50}])

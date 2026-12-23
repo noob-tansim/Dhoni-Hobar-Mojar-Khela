@@ -4,6 +4,7 @@ import os
 import random
 import sys
 import unittest
+from collections import Counter
 from unittest.mock import Mock, call
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -31,7 +32,7 @@ EVENT_FIELDS = {
     "auction_won": ("pid", "tile", "amount"), "auction_none": ("tile",),
     "trade_offer": ("trade",), "trade_done": ("trade",), "trade_rejected": ("trade",),
     "trade_cancelled": ("trade", "reason"), "trade_failed": ("trade", "reason"),
-    "bankrupt": ("pid", "creditor"),
+    "bankrupt": ("pid", "creditor"), "clawback": ("frm", "pid", "amount"),
 }
 
 SKY = (6, 8, 9)          # Ambarkhana, Zinda Bazar, Bandar Bazar (house cost 50)
@@ -757,6 +758,67 @@ class CreditorTest(EngineTestCase):
         g.declare_bankruptcy(1)
         self.assertEqual(g.players[2].cash, 0)
 
+    # DH-20: every balance change in a bankruptcy is announced and the rent statistics follow it
+    def test_clawback_is_announced_with_its_amount(self):
+        g = self.rent_debt_game()                         # 1500 of the 2000 rent was real, 75 comes from houses
+        events = g.declare_bankruptcy(1)
+        self.assertEqual(kinds(events)[:3], ["collect", "clawback", "bankrupt"])
+        refund, claw = events[:2]
+        self.assertEqual((refund["to"], refund["amount"]), (1, 75))
+        self.assertEqual((claw["frm"], claw["pid"], claw["amount"]), (2, 1, 425))
+        self.assertEqual(g.players[2].cash, 3500 - claw["amount"])
+
+    def test_clawback_event_reports_what_was_really_taken(self):
+        g = self.rent_debt_game()
+        g.players[2].cash = 100                           # B spent the rent meanwhile
+        events = g.declare_bankruptcy(1)
+        self.assertEqual(first(events, "clawback")["amount"], 100)
+        g = self.rent_debt_game()
+        g.players[2].cash = 0
+        self.assertNotIn("clawback", kinds(g.declare_bankruptcy(1)))   # nothing taken, nothing announced
+
+    def test_rent_statistics_exclude_the_unpaid_part(self):
+        g = self.rent_debt_game()
+        self.assertEqual(g.stats["players"]["1"]["rent_paid"], 2000)
+        g.declare_bankruptcy(1)
+        self.assertEqual(g.stats["players"]["1"]["rent_paid"], 1575)
+        self.assertEqual(g.stats["players"]["2"]["rent_received"], 1575)
+
+    def test_leftover_cash_is_announced(self):
+        g = make_game([(1, 2)], ("A", "B", "C"))
+        give(g, 1, SKY, houses=4)                         # refund 300 covers the debt of 200
+        g.owner[39], g.houses[39] = 2, 5
+        g.players[1].cash, g.players[1].pos = 1800, 36
+        g.roll(1)
+        events = g.declare_bankruptcy(1)
+        self.assertNotIn("clawback", kinds(events))
+        pay = first(events, "pay")
+        self.assertEqual((pay["frm"], pay["to"], pay["amount"]), (1, 2, 100))
+        self.assertEqual(g.stats["players"]["2"]["rent_received"], 2000)   # paid in full after all
+
+    def test_several_creditors_are_each_told(self):
+        g = make_game([(3, 4)], ("A", "B", "C"))
+        g.decks["chance"] = [card(g, "chance", "S15")]
+        give(g, 1, (1,))
+        g.players[1].cash = 0
+        g.roll(1)                                         # B and C are each credited 50
+        self.assertEqual([g.players[i].cash for i in (1, 2, 3)], [-100, 1550, 1550])
+        g.mortgage(1, 1)                                  # +30 repays part of the earliest charge
+        events = g.declare_bankruptcy(1)
+        claws = {e["frm"]: e["amount"] for e in events if e["kind"] == "clawback"}
+        self.assertEqual(claws, {2: 20, 3: 50})
+        self.assertEqual([g.players[i].cash for i in (2, 3)], [1530, 1500])
+        self.assertEqual(g.stats["players"]["1"]["rent_paid"], 0)   # a card payment is not rent
+
+    def test_claims_from_an_older_save_still_settle(self):
+        g = self.rent_debt_game()
+        saved = json.loads(json.dumps(g.to_dict()))
+        saved["unfunded"] = {"1": [[2, 500]]}             # before DH-20 a claim was [recipient, amount]
+        g2 = Game.from_dict(load_game_data(), saved)
+        events = g2.declare_bankruptcy(1)
+        self.assertEqual(first(events, "clawback")["amount"], 425)
+        self.assertEqual(g2.players[2].cash, 3075)
+
     def test_debt_to_bank_frees_the_squares(self):
         g = make_game([(2, 2)], ("A", "B", "C"))          # A: 0 + 4 = Income Tax (200)
         give(g, 1, BROWN)
@@ -988,6 +1050,30 @@ def _bank_flow(events) -> int:
     return flow
 
 
+def _cash_flow(events) -> Counter:
+    """Each player's balance change, according to the events."""
+    flow = Counter()
+    for e in events:
+        k = e["kind"]
+        if k == "pay":
+            flow[e["frm"]] -= e["amount"]
+            flow[e.get("to")] += e["amount"]
+        elif k == "collect":
+            flow[e["to"]] += e["amount"]
+        elif k == "clawback":
+            flow[e["frm"]] -= e["amount"]
+        elif k in ("buy", "build", "unmortgage"):
+            flow[e["pid"]] -= e["amount"]
+        elif k in ("sell", "mortgage"):
+            flow[e["pid"]] += e["amount"]
+        elif k == "trade_done":
+            t = e["trade"]
+            net = t["want_cash"] - t["give_cash"]
+            flow[t["from"]] += net
+            flow[t["to"]] -= net
+    return flow
+
+
 class RandomGameTest(EngineTestCase):
     """Plays many random games with random (often illegal) commands from every
     player and checks the invariants after each command."""
@@ -1087,6 +1173,7 @@ class RandomGameTest(EngineTestCase):
                     break
                 before = g.to_dict()
                 cash_before = total_cash(g)
+                cash_each = {p.id: p.cash for p in g.players.values()}
                 try:
                     events = self.random_command(g, rng)()
                 except GameError as e:
@@ -1104,6 +1191,11 @@ class RandomGameTest(EngineTestCase):
                 messy = any(ev["kind"] == "bankrupt" or "auto-liquidated" in ev["en"] for ev in events)
                 if not messy:                             # money is conserved apart from the bank
                     self.assertEqual(total_cash(g) - cash_before, _bank_flow(events), kinds(events))
+                explained = _cash_flow(events)
+                for p in g.players.values():
+                    if not p.bankrupt and not any("auto-liquidated" in ev["en"] and ev.get("pid") == p.id
+                                                  for ev in events):
+                        self.assertEqual(p.cash - cash_each[p.id], explained[p.id], (p.name, events))
                 self.check_invariants(g)
                 snap = json.dumps(g.snapshot(), ensure_ascii=False).encode("utf-8")
                 self.assertLess(len(snap), 32 * 1024)     # PLAN section 9: STATE must stay small

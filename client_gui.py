@@ -1538,7 +1538,7 @@ class GameWindow:
             if kind == "dice_proof":
                 self._log_fair_dice(e)
                 continue
-            if animated and kind in ("pay", "collect", "debt", "bankrupt"):
+            if animated and kind in ("pay", "collect", "clawback", "debt", "bankrupt"):
                 landing.append(e)
                 if draw is not None and kind in ("pay", "collect"):
                     draw["effects"].append(e)
@@ -1578,6 +1578,10 @@ class GameWindow:
         to_me = self.my_id is not None and e.get("to") == self.my_id
         if kind in ("pay", "collect") and isinstance(e.get("amount"), int) and e["amount"] > 0:
             self.fly_money(e.get("frm") if kind == "pay" else None, e.get("to"), e["amount"])
+        elif kind == "clawback":                          # unpaid money returns to the bank
+            self.fly_money(e["frm"], None, e["amount"])
+            if e["frm"] == self.my_id:
+                self.toast(text, "bad")
         if kind in ("collect", "pay") and to_me:
             self.sfx("money")
             if not on_card:
@@ -1624,7 +1628,7 @@ class GameWindow:
             return "money"
         if kind in ("join", "leave", "disconnect", "reconnect", "spectator", "timeout"):
             return "sys"
-        if kind in ("debt", "bankrupt"):
+        if kind in ("debt", "bankrupt", "clawback"):
             return "error"
         return None
 

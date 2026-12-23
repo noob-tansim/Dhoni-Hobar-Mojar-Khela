@@ -100,8 +100,9 @@ class Game:
         self.extra_roll = False
         self.round = 1
         self.roll_no = 0
-        # Portions of payments credited in advance. A card can pay several people.
-        self.unfunded: dict[int, list[tuple[int | None, int]]] = {}
+        # Portions of payments credited in advance: debtor id -> [(recipient, amount, is rent)].
+        # A card can pay several people.
+        self.unfunded: dict[int, list[tuple[int | None, int, bool]]] = {}
         self.winner: int | None = None
         self.decks = {name: list(cards) for name, cards in data["cards"].items()}
         for deck in self.decks.values():
@@ -214,14 +215,14 @@ class Game:
             self.players[pid].connected = connected
 
     # ------------------------------------------------------------------ money
-    def _pay(self, p: Player, to: Player | None, amount: int, why_bn: str, why_en: str):
+    def _pay(self, p: Player, to: Player | None, amount: int, why_bn: str, why_en: str, rent=False):
         """Move money. `to=None` means the bank. Cash may go negative (debt)."""
         if amount <= 0:
             return
         was_solvent = p.cash >= 0
         shortfall = max(0, amount - max(0, p.cash))
         if shortfall:
-            self.unfunded.setdefault(p.id, []).append((to.id if to else None, shortfall))
+            self.unfunded.setdefault(p.id, []).append((to.id if to else None, shortfall, rent))
         p.cash -= amount
         if to is not None:
             to.cash += amount
@@ -331,7 +332,8 @@ class Game:
                 rent = self.rent_for(t["id"], dice_total, util_mult) * rent_mult
                 self._stat(p.id, "rent_paid", rent)
                 self._stat(owner, "rent_received", rent)
-                self._pay(p, self.players[owner], rent, f"'{t['bn']}'-এর ভাড়া", f"rent for {t['en']}")
+                self._pay(p, self.players[owner], rent, f"'{t['bn']}'-এর ভাড়া", f"rent for {t['en']}",
+                          rent=True)
         elif kind == "tax":
             self._stat(p.id, "taxes_paid", t["amount"])
             self._pay(p, None, t["amount"], t["bn"], t["en"])
@@ -965,22 +967,44 @@ class Game:
         if heir is not None and heir.bankrupt:
             heir = None
         mine = [t for t, o in self.owner.items() if o == p.id]
+        refund = 0
         for tid in mine:                       # 1. all buildings go back to the bank
             while self.houses.get(tid, 0) > 0:
-                self._sell_one(tid)
+                refund += self._sell_one(tid)
+        if refund:
+            self._emit("collect", f"{p.name}-এর সব বাড়ি বিক্রি করে ব্যাংক থেকে {taka(refund)} পাওয়া গেল",
+                       f"{p.name}'s buildings were sold to the bank for {taka(refund, 'en')}",
+                       to=p.id, amount=refund)
         # Repay the earliest charges first. Reverse only the unpaid part of each
-        # later credit, capped by what that recipient actually received.
+        # later credit, capped by the cash that recipient still has.
         remaining = max(0, -p.cash)
-        claims = self.unfunded.pop(p.id, [(owed_to, remaining)])  # older saves
-        for recipient, amount in reversed(claims):
+        claims = self.unfunded.pop(p.id, [(owed_to, remaining, False)])  # older saves
+        taken: dict[int, int] = {}             # recipient id -> amount taken back
+        for recipient, amount, rent in reversed(claims):
             unpaid = min(remaining, amount)
             remaining -= unpaid
+            if rent:
+                self._stat(p.id, "rent_paid", -unpaid)
             q = self.players.get(recipient)
             if q and not q.bankrupt:
-                q.cash -= min(unpaid, max(q.cash, 0))
+                back = min(unpaid, max(q.cash, 0))
+                q.cash -= back
+                taken[q.id] = taken.get(q.id, 0) + back
+                if rent:
+                    self._stat(q.id, "rent_received", -back)
+        for qid, back in taken.items():
+            if back:
+                q = self.players[qid]
+                self._emit("clawback", f"{p.name} পুরো টাকা দিতে পারেননি — {q.name}-এর থেকে {taka(back)} ফেরত গেল",
+                           f"{p.name} could not pay in full - {q.name} gives back {taka(back, 'en')}",
+                           frm=q.id, pid=p.id, amount=back)
         if heir is not None:
             # 2. The creditor takes everything. Leftover cash is transferred.
-            heir.cash += max(p.cash, 0)
+            if p.cash > 0:
+                heir.cash += p.cash
+                self._emit("pay", f"{p.name}-এর অবশিষ্ট {taka(p.cash)} {heir.name} পেলেন",
+                           f"{heir.name} receives {p.name}'s remaining {taka(p.cash, 'en')}",
+                           frm=p.id, to=heir.id, amount=p.cash)
             for tid in mine:
                 self.owner[tid] = heir.id     # mortgaged squares stay mortgaged
             heir.jail_cards.extend(p.jail_cards)
@@ -1137,7 +1161,9 @@ class Game:
         g.round = saved["round"]
         g.rules.update(saved.get("rules", {}))
         g.roll_no = saved.get("roll_no", 0)
-        g.unfunded = {int(k): [tuple(c) for c in v] for k, v in saved.get("unfunded", {}).items()}
+        # Saves made before the rent flag was added hold [recipient, amount].
+        g.unfunded = {int(k): [(c[0], c[1], len(c) > 2 and c[2]) for c in v]
+                      for k, v in saved.get("unfunded", {}).items()}
         g.winner = saved["winner"]
         g.decks = {name: [cards[name][cid] for cid in ids] for name, ids in saved["decks"].items()}
         g.auction = copy.deepcopy(saved["auction"])

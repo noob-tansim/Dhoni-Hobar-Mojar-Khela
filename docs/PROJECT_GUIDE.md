@@ -64,7 +64,7 @@ There are also 4 railway stations (সিলেট, ময়মনসিংহ,
 - A mortgage pays half the price. Clear all buildings in that group first. Redemption costs the loan plus 10%, rounded up. For example, a ৳100 mortgage costs ৳110 to redeem.
 - The current player can propose one cash or title trade before rolling, during asset management or in debt. The recipient can accept or reject. The engine rechecks ownership, building restrictions and cash. Mortgages transfer with the title. Jail cards cannot be traded.
 - A jailed player can pay ৳50, use a release card or roll doubles. After the third failed roll, bail is charged and the player moves. Doubles used to leave jail give no bonus roll.
-- In debt, raise cash by selling buildings, mortgaging or trading. Off-turn debt is settled automatically. On bankruptcy, the first outstanding creditor receives the remaining titles and jail cards. The engine reverses unpaid credits against the corresponding recipients, capped by their available cash. For bank debt or voluntary resignation, titles return to the bank.
+- In debt, raise cash by selling buildings, mortgaging or trading. Off-turn debt is settled automatically. On bankruptcy, the first outstanding creditor receives the remaining titles and jail cards. The engine reverses unpaid credits against the corresponding recipients, capped by their available cash. Each reversal is announced with its amount and removed from the rent statistics. For bank debt or voluntary resignation, titles return to the bank.
 - The last active player wins. With a round limit, the richest active player wins at the end of the final round. Net worth includes cash, full title prices, half value for mortgaged titles and building cost. Ties follow the shuffled turn order.
 
 ## Code map

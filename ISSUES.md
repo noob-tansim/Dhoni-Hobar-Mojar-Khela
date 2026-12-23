@@ -2,9 +2,9 @@
 
 **Review date** 2026-12-23 · **Branch** `abd` · **Baseline** `7a72f0e` · **Platform** Windows
 
-40 open items. Start with **DH-01** because a damaged save can appear to load successfully and leave the room unable to advance. DH-02, DH-04, DH-32 and DH-35 need explicit game-rule decisions. DH-18 is intermittent. The other findings were reproducible.
+39 open items. DH-20 is fixed. Start with **DH-01** because a damaged save can appear to load successfully and leave the room unable to advance. DH-02, DH-04, DH-32 and DH-35 need explicit game-rule decisions. DH-18 is intermittent. The other findings were reproducible.
 
-DH-20 to DH-40 come from a second pass focused on transitions, interface behavior and transaction accuracy. Among these, start with DH-20 to DH-24.
+DH-20 to DH-40 come from a second pass focused on transitions, interface behavior and transaction accuracy. Among these, start with DH-21 to DH-24.
 
 Use the IDs to schedule fixes independently. Check an item off after its regression test passes and the full suite stays green. Source links refer to the baseline. The audit changed no game behavior.
 
@@ -50,10 +50,11 @@ Use the IDs to schedule fixes independently. Check an item off after its regress
 
 ### DH-20 · A creditor's balance falls without an event when the debtor goes bankrupt
 
-- [ ] Announce the unpaid part of a charge when it is taken back and keep the rent statistics consistent with it.
+- [x] Announce the unpaid part of a charge when it is taken back and keep the rent statistics consistent with it.
 - **Reproduce** — Player 1 holds ৳100 and rolls 3 + 6 onto player 2's ৳600 hotel rent. The log says player 1 paid ৳600 and player 2's balance rises from ৳1,500 to ৳2,100. Player 1 then declares bankruptcy. Player 2 drops to ৳1,600 with no event. The statistics still record ৳600 of rent received and paid. In 400 simulated games this happened 24 times, for ৳2,150 in total and ৳1,676 at most.
 - **Scope** — The final balances are correct. The missing explanation and the overstated statistics are the defect. No other unexplained balance change appeared outside DH-36.
 - **Done when** — Every balance change during a bankruptcy has an event with its amount, including charges owed to several creditors. The rent statistics match the money actually kept.
+- **Fixed** — Each reversal now emits a `clawback` event with the recipient and amount. Building refunds and leftover cash also have events. Unpaid claims record whether they were rent, so both rent totals are corrected. Older saves still settle, without the statistics correction. Covered by `CreditorTest`, the per-player balance check in `RandomGameTest` and a GUI test.
 - **Trace** — [Payment](engine.py#L217), [bankruptcy reversal](engine.py#L980).
 
 ### DH-21 · Ordinary moves by faster players cut off the roll animation
@@ -404,7 +405,7 @@ events = g.roll(1)
 assert [e["dice"] for e in events if e["kind"] == "dice"] == [[3, 4], [5, 6]]
 assert events[-1]["amount"] == 110
 
-# DH-20
+# DH-20 (fixed: this now checks the corrected behavior)
 g = make_game([(3, 6)])
 give(g, 2, [6, 8, 9])
 g.houses.update({6: 5, 8: 5, 9: 5})
@@ -413,8 +414,8 @@ g.roll(1)
 assert (g.players[1].cash, g.players[2].cash) == (-500, 2100)
 events = g.declare_bankruptcy(1)
 assert g.players[2].cash == 1600
-assert not [e for e in events if e["kind"] == "pay"]
-assert g.stats["players"]["2"]["rent_received"] == 600
+assert [(e["frm"], e["amount"]) for e in events if e["kind"] == "clawback"] == [(2, 500)]
+assert g.stats["players"]["2"]["rent_received"] == 100
 
 # DH-29
 g = make_game([(1, 1), (5, 5), (1, 2)])
